@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+data/quiz.sqlite
+data/quiz.sqlite-shm
+data/quiz.sqlite-wal
+data/backups/
+data/.session-secret
+data/test-*.sqlite*

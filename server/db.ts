@@ -1,0 +1,2361 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import {
+  DEFAULT_SCORING_CONFIG,
+  type ActiveAttemptResponse,
+  type AdminKnowledgeLesson,
+  type AdminLeaderboardPlayerSummary,
+  type AnswerQuestionResponse,
+  type AnswersMap,
+  type AttemptSummary,
+  type ClientQuestion,
+  type DifficultyLevel,
+  type KnowledgeChapter,
+  type KnowledgeHubResponse,
+  type KnowledgeImportance,
+  type KnowledgeLessonDetail,
+  type KnowledgeLessonSummary,
+  type KnowledgeLessonVersion,
+  type KnowledgeStatus,
+  type LeaderboardEntry,
+  type LeaderboardPeriod,
+  type LessonId,
+  type LessonQuestionCounts,
+  type PlayerSession,
+  type Question,
+  type QuestionSource,
+  type QuestionType,
+  type QuestionTypeFilter,
+  type ReviewStatus,
+  type ScoringConfig,
+  type SubjectCounts,
+  type SubjectId,
+  type SubmittedAttemptResponse,
+} from '../shared/types.js';
+import { hashSecret } from './auth.js';
+import { pickRandomUnique } from './random.js';
+import {
+  computeLiveProgress,
+  gradeAttempt,
+  isQuestionAnswered,
+  sanitizeAnswerForQuestion,
+} from './scoring.js';
+
+interface QuestionRow {
+  id: string;
+  subject: string;
+  lesson: string;
+  question_type: string;
+  question_text: string;
+  passage: string | null;
+  options_json: string | null;
+  statements_json: string | null;
+  correct_answer_json: string;
+  explanation: string;
+  difficulty: string;
+  source: string;
+  source_ref: string;
+  review_status: string;
+  review_note: string | null;
+  is_deleted: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface AttemptRow {
+  attempt_id: string;
+  player_id: string;
+  display_name: string;
+  subject: string;
+  lesson_filter: string | null;
+  question_type_filter: string | null;
+  knowledge_lesson_id: string | null;
+  status: string;
+  selected_question_ids_json: string;
+  question_snapshots_json: string;
+  answers_json: string;
+  scoring_config_json: string;
+  correct_count: number;
+  partial_count: number;
+  wrong_count: number;
+  answered_count: number;
+  total_questions: number;
+  tf_statements_correct: number;
+  tf_statements_total: number;
+  accuracy_points: number;
+  max_accuracy_points: number;
+  speed_bonus: number;
+  accuracy_percent: number;
+  score: number;
+  completion_time: number;
+  started_at: string;
+  completed_at: string | null;
+  updated_at: string;
+}
+
+interface KnowledgeChapterRow {
+  id: string;
+  subject: string;
+  title: string;
+  description: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface KnowledgeLessonRow {
+  id: string;
+  subject: string;
+  chapter_id: string;
+  lesson_key: string | null;
+  title: string;
+  summary: string;
+  importance: string;
+  source_note: string;
+  sort_order: number;
+  status: string;
+  content_md: string;
+  published_title: string | null;
+  published_summary: string | null;
+  published_importance: string | null;
+  published_source_note: string | null;
+  published_content_md: string | null;
+  published_version: number;
+  current_version: number;
+  has_unpublished_changes: number;
+  is_published: number;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface KnowledgeVersionRow {
+  version_id: string;
+  lesson_id: string;
+  version_number: number;
+  status: string;
+  title: string;
+  summary: string;
+  importance: string;
+  source_note: string;
+  content_md: string;
+  change_note: string;
+  created_at: string;
+}
+
+interface PlayerLessonProgressRow {
+  lesson_id: string;
+  is_completed: number;
+  is_bookmarked: number;
+}
+
+export interface KnowledgeSeedPayload {
+  chapters: Array<{
+    id: string;
+    subject: SubjectId;
+    title: string;
+    description: string;
+    sortOrder: number;
+  }>;
+  lessons: Array<{
+    id: string;
+    subject: SubjectId;
+    chapterId: string;
+    lessonKey: LessonId | null;
+    title: string;
+    summary: string;
+    importance: KnowledgeImportance;
+    sourceNote: string;
+    sortOrder: number;
+    status: KnowledgeStatus;
+    contentMd: string;
+    changeNote?: string;
+  }>;
+}
+
+interface PlayerRow {
+  player_id: string;
+  display_name: string;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface QuestionFilter {
+  subject?: SubjectId | 'all';
+  lesson?: LessonId | 'all';
+  questionType?: QuestionType | 'all';
+  difficulty?: DifficultyLevel | 'all';
+  source?: QuestionSource | 'all';
+  reviewStatus?: ReviewStatus | 'all';
+  search?: string;
+}
+
+export interface BankStats {
+  totalActive: number;
+  approvedTotal: number;
+  needsReviewTotal: number;
+  approvedMcq: number;
+  approvedTrueFalse: number;
+  subjectCounts: SubjectCounts;
+  byLesson: Record<string, { approved: number; mcq: number; trueFalse: number; needsReview: number }>;
+  byDifficulty: Record<DifficultyLevel, number>;
+  bySource: Record<QuestionSource, number>;
+}
+
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function getPeriodStartIso(period: LeaderboardPeriod, nowMs = Date.now()): string | null {
+  if (period === 'all') return null;
+  const shifted = new Date(nowMs + VN_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth();
+  const date = shifted.getUTCDate();
+  if (period === 'day') {
+    return new Date(Date.UTC(year, month, date) - VN_OFFSET_MS).toISOString();
+  }
+  const daysSinceMonday = (shifted.getUTCDay() + 6) % 7;
+  return new Date(Date.UTC(year, month, date - daysSinceMonday) - VN_OFFSET_MS).toISOString();
+}
+
+function rowToQuestion(row: QuestionRow): Question {
+  return {
+    id: row.id,
+    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    lesson: row.lesson as LessonId,
+    questionType: row.question_type as QuestionType,
+    questionText: row.question_text,
+    passage: row.passage,
+    options: row.options_json ? JSON.parse(row.options_json) : null,
+    statements: row.statements_json ? JSON.parse(row.statements_json) : null,
+    correctAnswer: JSON.parse(row.correct_answer_json),
+    explanation: row.explanation,
+    difficulty: row.difficulty as DifficultyLevel,
+    source: row.source as QuestionSource,
+    sourceRef: row.source_ref,
+    reviewStatus: row.review_status as ReviewStatus,
+    reviewNote: row.review_note,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function toClientQuestion(question: Question): ClientQuestion {
+  return {
+    id: question.id,
+    subject: question.subject,
+    lesson: question.lesson,
+    questionType: question.questionType,
+    questionText: question.questionText,
+    passage: question.passage,
+    options: question.options,
+    statements: question.statements,
+    difficulty: question.difficulty,
+    source: question.source,
+  };
+}
+
+function rowToAttemptSummary(row: AttemptRow): AttemptSummary {
+  return {
+    attemptId: row.attempt_id,
+    playerId: row.player_id,
+    displayName: row.display_name,
+    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
+    questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
+    knowledgeLessonId: row.knowledge_lesson_id ?? null,
+    status: row.status as AttemptSummary['status'],
+    correctCount: row.correct_count,
+    wrongCount: row.wrong_count,
+    partialCount: row.partial_count,
+    totalQuestions: row.total_questions,
+    answeredCount: row.answered_count,
+    tfStatementsCorrect: row.tf_statements_correct,
+    tfStatementsTotal: row.tf_statements_total,
+    accuracyPoints: row.accuracy_points,
+    maxAccuracyPoints: row.max_accuracy_points,
+    speedBonus: row.speed_bonus,
+    accuracyPercent: row.accuracy_percent,
+    score: row.score,
+    completionTime: row.completion_time,
+    startedAt: row.started_at,
+    completedAt: row.completed_at,
+  };
+}
+
+function rowToKnowledgeChapter(row: KnowledgeChapterRow): KnowledgeChapter {
+  return {
+    id: row.id,
+    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    title: row.title,
+    description: row.description,
+    sortOrder: row.sort_order,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function rowToKnowledgeVersion(row: KnowledgeVersionRow): KnowledgeLessonVersion {
+  return {
+    versionId: row.version_id,
+    lessonId: row.lesson_id,
+    versionNumber: row.version_number,
+    status: row.status as KnowledgeStatus,
+    title: row.title,
+    summary: row.summary,
+    importance: row.importance as KnowledgeImportance,
+    sourceNote: row.source_note,
+    contentMd: row.content_md,
+    changeNote: row.change_note,
+    createdAt: row.created_at,
+  };
+}
+
+export interface QuizStoreOptions {
+  dbPath: string;
+  seedPath: string;
+  geoSeedPath?: string;
+  knowledgeSeedPath?: string;
+  defaultAccessCode: string;
+  defaultAdminPassword: string;
+}
+
+export class QuizStore {
+  readonly driver = 'sqlite' as const;
+  private readonly db: DatabaseSync;
+
+  constructor(options: QuizStoreOptions) {
+    fs.mkdirSync(path.dirname(options.dbPath), { recursive: true });
+    this.db = new DatabaseSync(options.dbPath);
+    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA foreign_keys = ON;');
+    this.migrate();
+    this.seedDefaults(options);
+  }
+
+  async init(): Promise<void> {
+    // SQLite migration and seeding already completed synchronously in constructor.
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  private withTransaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT;');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK;');
+      } catch {
+        // Ignore rollback errors if transaction already ended.
+      }
+      throw err;
+    }
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS players (
+        player_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS questions (
+        id TEXT PRIMARY KEY,
+        subject TEXT NOT NULL DEFAULT 'lich-su-12',
+        lesson TEXT NOT NULL,
+        question_type TEXT NOT NULL,
+        question_text TEXT NOT NULL,
+        passage TEXT,
+        options_json TEXT,
+        statements_json TEXT,
+        correct_answer_json TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_ref TEXT NOT NULL,
+        review_status TEXT NOT NULL DEFAULT 'approved',
+        review_note TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_questions_active_status
+        ON questions (is_deleted, review_status, lesson);
+
+      CREATE TABLE IF NOT EXISTS attempts (
+        attempt_id TEXT PRIMARY KEY,
+        player_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        subject TEXT NOT NULL DEFAULT 'lich-su-12',
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        selected_question_ids_json TEXT NOT NULL,
+        question_snapshots_json TEXT NOT NULL,
+        answers_json TEXT NOT NULL DEFAULT '{}',
+        scoring_config_json TEXT NOT NULL,
+        correct_count INTEGER NOT NULL DEFAULT 0,
+        partial_count INTEGER NOT NULL DEFAULT 0,
+        wrong_count INTEGER NOT NULL DEFAULT 0,
+        answered_count INTEGER NOT NULL DEFAULT 0,
+        total_questions INTEGER NOT NULL,
+        tf_statements_correct INTEGER NOT NULL DEFAULT 0,
+        tf_statements_total INTEGER NOT NULL DEFAULT 0,
+        accuracy_points REAL NOT NULL DEFAULT 0,
+        max_accuracy_points REAL NOT NULL DEFAULT 0,
+        speed_bonus REAL NOT NULL DEFAULT 0,
+        accuracy_percent REAL NOT NULL DEFAULT 0,
+        score REAL NOT NULL DEFAULT 0,
+        completion_time INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (player_id) REFERENCES players(player_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_attempts_player
+        ON attempts (player_id, status, started_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_attempts_leaderboard
+        ON attempts (status, score DESC, completion_time ASC, completed_at ASC);
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+
+    // Non-destructive migrations for existing SQLite databases
+    const attemptCols = this.db.prepare('PRAGMA table_info(attempts)').all() as Array<{ name: string }>;
+    if (!attemptCols.some((c) => c.name === 'subject')) {
+      this.db.exec("ALTER TABLE attempts ADD COLUMN subject TEXT NOT NULL DEFAULT 'lich-su-12';");
+    }
+    if (!attemptCols.some((c) => c.name === 'lesson_filter')) {
+      this.db.exec('ALTER TABLE attempts ADD COLUMN lesson_filter TEXT;');
+    }
+    if (!attemptCols.some((c) => c.name === 'question_type_filter')) {
+      this.db.exec('ALTER TABLE attempts ADD COLUMN question_type_filter TEXT;');
+    }
+    if (!attemptCols.some((c) => c.name === 'knowledge_lesson_id')) {
+      this.db.exec('ALTER TABLE attempts ADD COLUMN knowledge_lesson_id TEXT;');
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_questions_subject_active
+        ON questions (subject, is_deleted, review_status, lesson);
+      CREATE INDEX IF NOT EXISTS idx_attempts_subject_leaderboard
+        ON attempts (subject, status, score DESC, completion_time ASC, completed_at ASC);
+
+      CREATE TABLE IF NOT EXISTS knowledge_chapters (
+        id TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_knowledge_chapters_subject
+        ON knowledge_chapters (subject, sort_order ASC);
+
+      CREATE TABLE IF NOT EXISTS knowledge_lessons (
+        id TEXT PRIMARY KEY,
+        subject TEXT NOT NULL,
+        chapter_id TEXT NOT NULL,
+        lesson_key TEXT,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        importance TEXT NOT NULL DEFAULT 'trong_tam',
+        source_note TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'draft',
+        content_md TEXT NOT NULL DEFAULT '',
+        published_title TEXT,
+        published_summary TEXT,
+        published_importance TEXT,
+        published_source_note TEXT,
+        published_content_md TEXT,
+        published_version INTEGER NOT NULL DEFAULT 0,
+        current_version INTEGER NOT NULL DEFAULT 1,
+        has_unpublished_changes INTEGER NOT NULL DEFAULT 0,
+        is_published INTEGER NOT NULL DEFAULT 0,
+        published_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (chapter_id) REFERENCES knowledge_chapters(id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_knowledge_lessons_subject
+        ON knowledge_lessons (subject, chapter_id, sort_order ASC);
+      CREATE INDEX IF NOT EXISTS idx_knowledge_lessons_published
+        ON knowledge_lessons (subject, is_published, sort_order ASC);
+
+      CREATE TABLE IF NOT EXISTS knowledge_lesson_versions (
+        version_id TEXT PRIMARY KEY,
+        lesson_id TEXT NOT NULL,
+        version_number INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        importance TEXT NOT NULL DEFAULT 'trong_tam',
+        source_note TEXT NOT NULL DEFAULT '',
+        content_md TEXT NOT NULL,
+        change_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (lesson_id) REFERENCES knowledge_lessons(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_knowledge_versions_lesson
+        ON knowledge_lesson_versions (lesson_id, version_number DESC);
+
+      CREATE TABLE IF NOT EXISTS player_lesson_progress (
+        player_id TEXT NOT NULL,
+        lesson_id TEXT NOT NULL,
+        is_completed INTEGER NOT NULL DEFAULT 0,
+        is_bookmarked INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (player_id, lesson_id),
+        FOREIGN KEY (player_id) REFERENCES players(player_id),
+        FOREIGN KEY (lesson_id) REFERENCES knowledge_lessons(id) ON DELETE CASCADE
+      );
+    `);
+  }
+
+  private seedDefaults(options: QuizStoreOptions): void {
+    const now = new Date().toISOString();
+    const insertSetting = this.db.prepare(
+      'INSERT OR IGNORE INTO app_settings (key, value_json, updated_at) VALUES (?, ?, ?)',
+    );
+    insertSetting.run('access_code_hash', JSON.stringify(hashSecret(options.defaultAccessCode)), now);
+    insertSetting.run(
+      'admin_password_hash',
+      JSON.stringify(hashSecret(options.defaultAdminPassword)),
+      now,
+    );
+    insertSetting.run('scoring_config', JSON.stringify(DEFAULT_SCORING_CONFIG), now);
+
+    const historyCountRow = this.db
+      .prepare("SELECT COUNT(*) as total FROM questions WHERE subject = 'lich-su-12'")
+      .get() as { total: number };
+    if (historyCountRow.total === 0 && fs.existsSync(options.seedPath)) {
+      const seedData = JSON.parse(fs.readFileSync(options.seedPath, 'utf8')) as Question[];
+      this.bulkUpsertQuestions(seedData);
+    }
+
+    const geoSeedPath =
+      options.geoSeedPath ?? path.resolve(path.dirname(options.seedPath), 'seed-geography-questions.json');
+    const geoCountRow = this.db
+      .prepare("SELECT COUNT(*) as total FROM questions WHERE subject = 'dia-ly-12'")
+      .get() as { total: number };
+    if (geoCountRow.total === 0 && fs.existsSync(geoSeedPath)) {
+      const geoSeedData = JSON.parse(fs.readFileSync(geoSeedPath, 'utf8')) as Question[];
+      if (geoSeedData.length > 0) {
+        this.bulkUpsertQuestions(geoSeedData);
+      }
+    }
+
+    const knowledgeSeedPath =
+      options.knowledgeSeedPath ?? path.resolve(path.dirname(options.seedPath), 'seed-knowledge.json');
+    const lessonCountRow = this.db
+      .prepare('SELECT COUNT(*) as total FROM knowledge_lessons')
+      .get() as { total: number };
+    if (lessonCountRow.total === 0 && fs.existsSync(knowledgeSeedPath)) {
+      const payload = JSON.parse(
+        fs.readFileSync(knowledgeSeedPath, 'utf8'),
+      ) as KnowledgeSeedPayload;
+      this.seedKnowledgePayload(payload);
+    }
+  }
+
+  // ==================== SETTINGS ====================
+  private getSetting<T>(key: string): T | null {
+    const row = this.db
+      .prepare('SELECT value_json FROM app_settings WHERE key = ?')
+      .get(key) as { value_json: string } | undefined;
+    if (!row) return null;
+    return JSON.parse(row.value_json) as T;
+  }
+
+  private setSetting(key: string, value: unknown): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO app_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), now);
+  }
+
+  getAccessCodeHash(): string {
+    return this.getSetting<string>('access_code_hash') ?? '';
+  }
+
+  setAccessCode(newCode: string): void {
+    this.setSetting('access_code_hash', hashSecret(newCode));
+  }
+
+  getAdminPasswordHash(): string {
+    return this.getSetting<string>('admin_password_hash') ?? '';
+  }
+
+  setAdminPassword(newPassword: string): void {
+    this.setSetting('admin_password_hash', hashSecret(newPassword));
+  }
+
+  getScoringConfig(): ScoringConfig {
+    return this.getSetting<ScoringConfig>('scoring_config') ?? { ...DEFAULT_SCORING_CONFIG };
+  }
+
+  setScoringConfig(config: ScoringConfig): ScoringConfig {
+    this.setSetting('scoring_config', config);
+    return config;
+  }
+
+  // ==================== PLAYERS ====================
+  createPlayer(displayName: string): PlayerSession {
+    const now = new Date().toISOString();
+    const playerId = crypto.randomUUID();
+    this.db
+      .prepare(
+        'INSERT INTO players (player_id, display_name, created_at, last_seen_at) VALUES (?, ?, ?, ?)',
+      )
+      .run(playerId, displayName, now, now);
+    return { playerId, displayName, createdAt: now };
+  }
+
+  getPlayer(playerId: string): PlayerSession | null {
+    const row = this.db
+      .prepare('SELECT player_id, display_name, created_at, last_seen_at FROM players WHERE player_id = ?')
+      .get(playerId) as PlayerRow | undefined;
+    if (!row) return null;
+    return {
+      playerId: row.player_id,
+      displayName: row.display_name,
+      createdAt: row.created_at,
+    };
+  }
+
+  updatePlayerName(playerId: string, displayName: string): PlayerSession | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare('UPDATE players SET display_name = ?, last_seen_at = ? WHERE player_id = ?')
+      .run(displayName, now, playerId);
+    if (res.changes === 0) return null;
+    return this.getPlayer(playerId);
+  }
+
+  touchPlayer(playerId: string): void {
+    this.db
+      .prepare('UPDATE players SET last_seen_at = ? WHERE player_id = ?')
+      .run(new Date().toISOString(), playerId);
+  }
+
+  // ==================== QUESTIONS ====================
+  getApprovedQuestions(
+    subject: SubjectId = 'lich-su-12',
+    options?: { lesson?: LessonId | null; questionType?: QuestionTypeFilter },
+  ): Question[] {
+    const clauses = ["is_deleted = 0", "review_status = 'approved'", 'subject = ?'];
+    const params: string[] = [subject];
+    if (options?.lesson) {
+      clauses.push('lesson = ?');
+      params.push(options.lesson);
+    }
+    if (options?.questionType && options.questionType !== 'all') {
+      clauses.push('question_type = ?');
+      params.push(options.questionType);
+    }
+    const rows = this.db
+      .prepare(`SELECT * FROM questions WHERE ${clauses.join(' AND ')} ORDER BY id ASC`)
+      .all(...params) as unknown as QuestionRow[];
+    return rows.map(rowToQuestion);
+  }
+
+  getLessonQuestionCounts(subject: SubjectId): Record<string, LessonQuestionCounts> {
+    const rows = this.db
+      .prepare(
+        `SELECT lesson, question_type, COUNT(*) as total FROM questions
+         WHERE is_deleted = 0 AND review_status = 'approved' AND subject = ?
+         GROUP BY lesson, question_type`,
+      )
+      .all(subject) as Array<{ lesson: string; question_type: string; total: number }>;
+    const map: Record<string, LessonQuestionCounts> = {};
+    for (const r of rows) {
+      if (!map[r.lesson]) {
+        map[r.lesson] = { total: 0, mcq: 0, trueFalse: 0 };
+      }
+      map[r.lesson].total += r.total;
+      if (r.question_type === 'mcq') map[r.lesson].mcq += r.total;
+      else if (r.question_type === 'true_false') map[r.lesson].trueFalse += r.total;
+    }
+    return map;
+  }
+
+  getApprovedCount(subject: SubjectId = 'lich-su-12'): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) as total FROM questions
+         WHERE is_deleted = 0 AND review_status = 'approved' AND subject = ?`,
+      )
+      .get(subject) as { total: number };
+    return row.total;
+  }
+
+  getSubjectCounts(): SubjectCounts {
+    const rows = this.db
+      .prepare(
+        `SELECT subject, COUNT(*) as total FROM questions
+         WHERE is_deleted = 0 AND review_status = 'approved'
+         GROUP BY subject`,
+      )
+      .all() as Array<{ subject: string; total: number }>;
+    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0 };
+    for (const r of rows) {
+      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12') {
+        counts[r.subject] = r.total;
+      }
+    }
+    return counts;
+  }
+
+  getQuestionById(id: string, includeDeleted = false): Question | null {
+    const sql = includeDeleted
+      ? 'SELECT * FROM questions WHERE id = ?'
+      : 'SELECT * FROM questions WHERE id = ? AND is_deleted = 0';
+    const row = this.db.prepare(sql).get(id) as unknown as QuestionRow | undefined;
+    return row ? rowToQuestion(row) : null;
+  }
+
+  listQuestions(filter: QuestionFilter = {}): Question[] {
+    const clauses = ['is_deleted = 0'];
+    const params: (string | number)[] = [];
+
+    if (filter.subject && filter.subject !== 'all') {
+      clauses.push('subject = ?');
+      params.push(filter.subject);
+    }
+    if (filter.lesson && filter.lesson !== 'all') {
+      clauses.push('lesson = ?');
+      params.push(filter.lesson);
+    }
+    if (filter.questionType && filter.questionType !== 'all') {
+      clauses.push('question_type = ?');
+      params.push(filter.questionType);
+    }
+    if (filter.difficulty && filter.difficulty !== 'all') {
+      clauses.push('difficulty = ?');
+      params.push(filter.difficulty);
+    }
+    if (filter.source && filter.source !== 'all') {
+      clauses.push('source = ?');
+      params.push(filter.source);
+    }
+    if (filter.reviewStatus && filter.reviewStatus !== 'all') {
+      clauses.push('review_status = ?');
+      params.push(filter.reviewStatus);
+    }
+    if (filter.search && filter.search.trim().length > 0) {
+      const term = `%${filter.search.trim().toLowerCase()}%`;
+      clauses.push(
+        '(LOWER(id) LIKE ? OR LOWER(question_text) LIKE ? OR LOWER(COALESCE(passage, \'\')) LIKE ? OR LOWER(source_ref) LIKE ?)',
+      );
+      params.push(term, term, term, term);
+    }
+
+    const sql = `SELECT * FROM questions WHERE ${clauses.join(' AND ')} ORDER BY subject ASC, review_status ASC, lesson ASC, id ASC`;
+    const rows = this.db.prepare(sql).all(...params) as unknown as QuestionRow[];
+    return rows.map(rowToQuestion);
+  }
+
+  getAllActiveQuestionIds(): Set<string> {
+    const rows = this.db
+      .prepare('SELECT id FROM questions WHERE is_deleted = 0')
+      .all() as { id: string }[];
+    return new Set(rows.map((r) => r.id));
+  }
+
+  getBankStats(subject: SubjectId | 'all' = 'all'): BankStats {
+    const all = this.listQuestions({ subject });
+    const approved = all.filter((q) => q.reviewStatus === 'approved');
+    const needsReview = all.filter((q) => q.reviewStatus === 'needs_review');
+
+    const byLesson: BankStats['byLesson'] = {};
+    for (const q of all) {
+      if (!byLesson[q.lesson]) {
+        byLesson[q.lesson] = { approved: 0, mcq: 0, trueFalse: 0, needsReview: 0 };
+      }
+      if (q.reviewStatus === 'approved') {
+        byLesson[q.lesson].approved += 1;
+        if (q.questionType === 'mcq') byLesson[q.lesson].mcq += 1;
+        else byLesson[q.lesson].trueFalse += 1;
+      } else {
+        byLesson[q.lesson].needsReview += 1;
+      }
+    }
+
+    return {
+      totalActive: all.length,
+      approvedTotal: approved.length,
+      needsReviewTotal: needsReview.length,
+      approvedMcq: approved.filter((q) => q.questionType === 'mcq').length,
+      approvedTrueFalse: approved.filter((q) => q.questionType === 'true_false').length,
+      subjectCounts: this.getSubjectCounts(),
+      byLesson,
+      byDifficulty: {
+        nhan_biet: approved.filter((q) => q.difficulty === 'nhan_biet').length,
+        thong_hieu: approved.filter((q) => q.difficulty === 'thong_hieu').length,
+        van_dung: approved.filter((q) => q.difficulty === 'van_dung').length,
+      },
+      bySource: {
+        de_cuong: approved.filter((q) => q.source === 'de_cuong').length,
+        bo_sung: approved.filter((q) => q.source === 'bo_sung').length,
+      },
+    };
+  }
+
+  generateQuestionId(subject: SubjectId, lesson: LessonId): string {
+    let prefix: string;
+    if (subject === 'lich-su-12') {
+      prefix = `LS12-${lesson.replace('bai-', 'B').toUpperCase()}`;
+    } else {
+      const diaMap: Record<string, string> = {
+        'dia-tu-nhien': 'TN',
+        'dia-dan-cu': 'DC',
+        'dia-kinh-te': 'KT',
+        'dia-vung-kinh-te': 'VK',
+        'dia-khac': 'KH',
+      };
+      const baiMatch = lesson.match(/^dia-bai-(\d+)$/);
+      const code = baiMatch ? `B${baiMatch[1]}` : (diaMap[lesson] ?? 'KH');
+      prefix = `DL12-${code}`;
+    }
+    const existing = this.db
+      .prepare('SELECT id FROM questions WHERE id LIKE ?')
+      .all(`${prefix}-%`) as { id: string }[];
+    let maxNum = 0;
+    for (const row of existing) {
+      const match = row.id.match(/-(\d+)$/);
+      if (match) {
+        maxNum = Math.max(maxNum, Number.parseInt(match[1], 10));
+      }
+    }
+    return `${prefix}-${String(maxNum + 1).padStart(3, '0')}`;
+  }
+
+  upsertQuestion(question: Question): Question {
+    this.db
+      .prepare(
+        `INSERT INTO questions (
+          id, subject, lesson, question_type, question_text, passage,
+          options_json, statements_json, correct_answer_json, explanation,
+          difficulty, source, source_ref, review_status, review_note,
+          is_deleted, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          subject = excluded.subject,
+          lesson = excluded.lesson,
+          question_type = excluded.question_type,
+          question_text = excluded.question_text,
+          passage = excluded.passage,
+          options_json = excluded.options_json,
+          statements_json = excluded.statements_json,
+          correct_answer_json = excluded.correct_answer_json,
+          explanation = excluded.explanation,
+          difficulty = excluded.difficulty,
+          source = excluded.source,
+          source_ref = excluded.source_ref,
+          review_status = excluded.review_status,
+          review_note = excluded.review_note,
+          is_deleted = 0,
+          updated_at = excluded.updated_at`,
+      )
+      .run(
+        question.id,
+        question.subject,
+        question.lesson,
+        question.questionType,
+        question.questionText,
+        question.passage,
+        question.options ? JSON.stringify(question.options) : null,
+        question.statements ? JSON.stringify(question.statements) : null,
+        JSON.stringify(question.correctAnswer),
+        question.explanation,
+        question.difficulty,
+        question.source,
+        question.sourceRef,
+        question.reviewStatus,
+        question.reviewNote,
+        question.createdAt,
+        question.updatedAt,
+      );
+    return this.getQuestionById(question.id)!;
+  }
+
+  bulkUpsertQuestions(questions: Question[]): { created: number; updated: number } {
+    return this.withTransaction(() => {
+      let created = 0;
+      let updated = 0;
+      const existsStmt = this.db.prepare('SELECT id, is_deleted FROM questions WHERE id = ?');
+      for (const q of questions) {
+        const existing = existsStmt.get(q.id) as { id: string; is_deleted: number } | undefined;
+        if (existing && existing.is_deleted === 0) updated += 1;
+        else created += 1;
+        this.upsertQuestion(q);
+      }
+      return { created, updated };
+    });
+  }
+
+  softDeleteQuestion(id: string): boolean {
+    const res = this.db
+      .prepare('UPDATE questions SET is_deleted = 1, updated_at = ? WHERE id = ? AND is_deleted = 0')
+      .run(new Date().toISOString(), id);
+    return res.changes > 0;
+  }
+
+  // ==================== ATTEMPTS ====================
+  createAttempt(
+    player: PlayerSession,
+    subject: SubjectId,
+    questionCount: number,
+    options?: {
+      lesson?: LessonId | null;
+      questionType?: QuestionTypeFilter;
+      knowledgeLessonId?: string | null;
+    },
+  ): ActiveAttemptResponse {
+    return this.withTransaction(() => {
+      const lessonFilter = options?.lesson ?? null;
+      const questionTypeFilter: QuestionTypeFilter = options?.questionType ?? 'all';
+      const knowledgeLessonId = options?.knowledgeLessonId ?? null;
+
+      const pool = this.getApprovedQuestions(subject, {
+        lesson: lessonFilter,
+        questionType: questionTypeFilter,
+      });
+      if (pool.length === 0) {
+        if (lessonFilter) {
+          throw new Error(
+            'Bài học này hiện chưa có câu hỏi phù hợp với dạng câu hỏi đã chọn. Hãy chọn dạng "Cả hai" hoặc thêm câu hỏi trong trang Quản trị.',
+          );
+        }
+        throw new Error(
+          subject === 'dia-ly-12'
+            ? 'Ngân hàng câu hỏi Địa lí 12 hiện chưa có dữ liệu chính thức. Vui lòng thêm hoặc nhập câu hỏi trong trang Quản trị.'
+            : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
+        );
+      }
+      if (pool.length < questionCount) {
+        throw new Error(
+          `Ngân hàng lọc hiện chỉ có ${pool.length} câu đã duyệt, chưa đủ để tạo phiên ${questionCount} câu.`,
+        );
+      }
+
+      const selected = pickRandomUnique(pool, questionCount);
+      const selectedIds = selected.map((q) => q.id);
+      const scoringConfig = this.getScoringConfig();
+      const attemptId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const maxAccuracyPoints = Math.round(questionCount * scoringConfig.basePointsPerQuestion * 100) / 100;
+
+      // Mark any older unfinished attempts for this player as abandoned so home resume stays unambiguous.
+      this.db
+        .prepare(
+          `UPDATE attempts SET status = 'abandoned', updated_at = ?
+           WHERE player_id = ? AND status = 'in_progress'`,
+        )
+        .run(now, player.playerId);
+
+      this.db
+        .prepare(
+          `INSERT INTO attempts (
+            attempt_id, player_id, display_name, subject,
+            lesson_filter, question_type_filter, knowledge_lesson_id,
+            status, selected_question_ids_json, question_snapshots_json, answers_json,
+            scoring_config_json, total_questions, max_accuracy_points,
+            started_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, '{}', ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          attemptId,
+          player.playerId,
+          player.displayName,
+          subject,
+          lessonFilter,
+          questionTypeFilter,
+          knowledgeLessonId,
+          JSON.stringify(selectedIds),
+          JSON.stringify(selected),
+          JSON.stringify(scoringConfig),
+          questionCount,
+          maxAccuracyPoints,
+          now,
+          now,
+        );
+
+      const initialProgress = computeLiveProgress(selected, {}, scoringConfig);
+
+      return {
+        attemptId,
+        playerId: player.playerId,
+        displayName: player.displayName,
+        subject,
+        lessonFilter,
+        questionTypeFilter,
+        knowledgeLessonId,
+        status: 'in_progress',
+        totalQuestions: questionCount,
+        selectedQuestionIds: selectedIds,
+        questions: selected.map(toClientQuestion),
+        answers: {},
+        gradedItems: initialProgress.gradedItems,
+        liveStats: initialProgress.liveStats,
+        scoringConfig,
+        startedAt: now,
+        elapsedSeconds: 0,
+      };
+    });
+  }
+
+  getActiveAttemptForPlayer(playerId: string): AttemptSummary | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM attempts
+         WHERE player_id = ? AND status = 'in_progress'
+         ORDER BY started_at DESC
+         LIMIT 1`,
+      )
+      .get(playerId) as unknown as AttemptRow | undefined;
+    if (!row) return null;
+    const summary = rowToAttemptSummary(row);
+    summary.completionTime = Math.max(
+      0,
+      Math.floor((Date.now() - Date.parse(row.started_at)) / 1000),
+    );
+    return summary;
+  }
+
+  getRecentSubmittedAttempts(playerId: string, limit = 15): AttemptSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM attempts
+         WHERE player_id = ? AND status = 'submitted'
+         ORDER BY completed_at DESC
+         LIMIT ?`,
+      )
+      .all(playerId, limit) as unknown as AttemptRow[];
+    return rows.map(rowToAttemptSummary);
+  }
+
+  getAttemptForOwner(
+    attemptId: string,
+    playerId: string,
+  ):
+    | { kind: 'not_found' }
+    | { kind: 'forbidden' }
+    | { kind: 'abandoned' }
+    | { kind: 'in_progress'; data: ActiveAttemptResponse }
+    | { kind: 'submitted'; data: SubmittedAttemptResponse } {
+    const row = this.db
+      .prepare('SELECT * FROM attempts WHERE attempt_id = ?')
+      .get(attemptId) as unknown as AttemptRow | undefined;
+    if (!row) return { kind: 'not_found' };
+    if (row.player_id !== playerId) return { kind: 'forbidden' };
+    if (row.status === 'abandoned') return { kind: 'abandoned' };
+
+    const snapshots = JSON.parse(row.question_snapshots_json) as Question[];
+    const selectedIds = JSON.parse(row.selected_question_ids_json) as string[];
+    const answers = JSON.parse(row.answers_json) as AnswersMap;
+    const scoringConfig = JSON.parse(row.scoring_config_json) as ScoringConfig;
+
+    if (row.status === 'in_progress') {
+      const elapsedSeconds = Math.max(
+        0,
+        Math.floor((Date.now() - Date.parse(row.started_at)) / 1000),
+      );
+      const progress = computeLiveProgress(snapshots, answers, scoringConfig);
+      return {
+        kind: 'in_progress',
+        data: {
+          attemptId: row.attempt_id,
+          playerId: row.player_id,
+          displayName: row.display_name,
+          subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+          lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
+          questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
+          knowledgeLessonId: row.knowledge_lesson_id ?? null,
+          status: 'in_progress',
+          totalQuestions: row.total_questions,
+          selectedQuestionIds: selectedIds,
+          questions: snapshots.map(toClientQuestion),
+          answers,
+          gradedItems: progress.gradedItems,
+          liveStats: progress.liveStats,
+          scoringConfig,
+          startedAt: row.started_at,
+          elapsedSeconds,
+        },
+      };
+    }
+
+    const graded = gradeAttempt(snapshots, answers, row.completion_time, scoringConfig, {
+      onlyAnswered: row.answered_count > 0 && row.total_questions === row.answered_count,
+    });
+    return {
+      kind: 'submitted',
+      data: {
+        ...rowToAttemptSummary(row),
+        status: 'submitted',
+        selectedQuestionIds: graded.items.map((item) => item.id),
+        answers,
+        scoringConfig,
+        items: graded.items,
+      },
+    };
+  }
+
+  answerQuestion(
+    attemptId: string,
+    playerId: string,
+    questionId: string,
+    rawAnswer: unknown,
+  ):
+    | { status: 'ok'; data: AnswerQuestionResponse }
+    | {
+        status:
+          | 'not_found'
+          | 'forbidden'
+          | 'closed'
+          | 'question_not_found'
+          | 'already_answered'
+          | 'invalid_answer';
+      } {
+    return this.withTransaction(() => {
+      const row = this.db
+        .prepare('SELECT * FROM attempts WHERE attempt_id = ?')
+        .get(attemptId) as unknown as AttemptRow | undefined;
+      if (!row) return { status: 'not_found' };
+      if (row.player_id !== playerId) return { status: 'forbidden' };
+      if (row.status !== 'in_progress') return { status: 'closed' };
+
+      const snapshots = JSON.parse(row.question_snapshots_json) as Question[];
+      const question = snapshots.find((q) => q.id === questionId);
+      if (!question) return { status: 'question_not_found' };
+
+      const existingAnswers = JSON.parse(row.answers_json) as AnswersMap;
+      const existingClean = sanitizeAnswerForQuestion(question, existingAnswers[questionId]);
+      if (isQuestionAnswered(question, existingClean)) {
+        return { status: 'already_answered' };
+      }
+
+      const cleanAnswer = sanitizeAnswerForQuestion(question, rawAnswer);
+      if (!isQuestionAnswered(question, cleanAnswer)) {
+        return { status: 'invalid_answer' };
+      }
+
+      existingAnswers[questionId] = cleanAnswer;
+      const scoringConfig = JSON.parse(row.scoring_config_json) as ScoringConfig;
+      const { gradedItems, liveStats } = computeLiveProgress(
+        snapshots,
+        existingAnswers,
+        scoringConfig,
+      );
+
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `UPDATE attempts SET
+            answers_json = ?,
+            answered_count = ?,
+            correct_count = ?,
+            partial_count = ?,
+            wrong_count = ?,
+            tf_statements_correct = ?,
+            tf_statements_total = ?,
+            accuracy_points = ?,
+            accuracy_percent = ?,
+            score = ?,
+            updated_at = ?
+           WHERE attempt_id = ? AND status = 'in_progress'`,
+        )
+        .run(
+          JSON.stringify(existingAnswers),
+          liveStats.answeredCount,
+          liveStats.correctCount,
+          liveStats.partialCount,
+          liveStats.wrongCount,
+          liveStats.tfStatementsCorrect,
+          liveStats.tfStatementsTotal,
+          liveStats.accuracyPoints,
+          liveStats.accuracyPercent,
+          liveStats.score,
+          now,
+          attemptId,
+        );
+
+      return {
+        status: 'ok',
+        data: {
+          item: gradedItems[questionId],
+          liveStats,
+          isSessionComplete: liveStats.answeredCount >= snapshots.length,
+        },
+      };
+    });
+  }
+
+  saveAttemptProgress(
+    attemptId: string,
+    playerId: string,
+    rawAnswers: Record<string, unknown>,
+  ): { status: 'ok'; answeredCount: number; updatedAt: string } | { status: 'not_found' | 'forbidden' | 'closed' } {
+    const row = this.db
+      .prepare('SELECT * FROM attempts WHERE attempt_id = ?')
+      .get(attemptId) as unknown as AttemptRow | undefined;
+    if (!row) return { status: 'not_found' };
+    if (row.player_id !== playerId) return { status: 'forbidden' };
+    if (row.status !== 'in_progress') return { status: 'closed' };
+
+    const snapshots = JSON.parse(row.question_snapshots_json) as Question[];
+    const existingAnswers = JSON.parse(row.answers_json) as AnswersMap;
+    const mergedAnswers: AnswersMap = {};
+    let answeredCount = 0;
+
+    for (const q of snapshots) {
+      const locked = sanitizeAnswerForQuestion(q, existingAnswers[q.id]);
+      if (isQuestionAnswered(q, locked)) {
+        // Never allow PATCH /progress to overwrite or clear already-locked answers.
+        mergedAnswers[q.id] = locked;
+        answeredCount += 1;
+        continue;
+      }
+      // Only persist incomplete draft selections for unlocked True/False questions.
+      const draft = sanitizeAnswerForQuestion(q, rawAnswers[q.id]);
+      if (draft !== null && !isQuestionAnswered(q, draft)) {
+        mergedAnswers[q.id] = draft;
+      }
+    }
+
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE attempts
+         SET answers_json = ?, answered_count = ?, updated_at = ?
+         WHERE attempt_id = ? AND status = 'in_progress'`,
+      )
+      .run(JSON.stringify(mergedAnswers), answeredCount, now, attemptId);
+
+    return { status: 'ok', answeredCount, updatedAt: now };
+  }
+
+  abandonAttempt(attemptId: string, playerId: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE attempts
+         SET status = 'abandoned', updated_at = ?
+         WHERE attempt_id = ? AND player_id = ? AND status = 'in_progress'`,
+      )
+      .run(new Date().toISOString(), attemptId, playerId);
+    return res.changes > 0;
+  }
+
+  submitAttempt(
+    attemptId: string,
+    playerId: string,
+  ):
+    | { status: 'ok'; data: SubmittedAttemptResponse }
+    | { status: 'not_found' | 'forbidden' | 'already_submitted' | 'abandoned' | 'no_answers' } {
+    return this.withTransaction(() => {
+      const row = this.db
+        .prepare('SELECT * FROM attempts WHERE attempt_id = ?')
+        .get(attemptId) as unknown as AttemptRow | undefined;
+      if (!row) return { status: 'not_found' };
+      if (row.player_id !== playerId) return { status: 'forbidden' };
+      if (row.status === 'submitted') return { status: 'already_submitted' };
+      if (row.status === 'abandoned') return { status: 'abandoned' };
+
+      const snapshots = JSON.parse(row.question_snapshots_json) as Question[];
+      const scoringConfig = JSON.parse(row.scoring_config_json) as ScoringConfig;
+      const lockedAnswers = JSON.parse(row.answers_json) as Record<string, unknown>;
+
+      const nowMs = Date.now();
+      const completedAt = new Date(nowMs).toISOString();
+      const completionTime = Math.max(1, Math.floor((nowMs - Date.parse(row.started_at)) / 1000));
+
+      const graded = gradeAttempt(snapshots, lockedAnswers, completionTime, scoringConfig, {
+        onlyAnswered: true,
+      });
+
+      if (graded.answeredCount === 0) {
+        return { status: 'no_answers' };
+      }
+
+      const answeredIds = graded.items.map((item) => item.id);
+
+      const updateRes = this.db
+        .prepare(
+          `UPDATE attempts SET
+            status = 'submitted',
+            total_questions = ?,
+            answers_json = ?,
+            correct_count = ?,
+            partial_count = ?,
+            wrong_count = ?,
+            answered_count = ?,
+            tf_statements_correct = ?,
+            tf_statements_total = ?,
+            accuracy_points = ?,
+            max_accuracy_points = ?,
+            speed_bonus = ?,
+            accuracy_percent = ?,
+            score = ?,
+            completion_time = ?,
+            completed_at = ?,
+            updated_at = ?
+           WHERE attempt_id = ? AND status = 'in_progress'`,
+        )
+        .run(
+          graded.answeredCount,
+          JSON.stringify(graded.cleanAnswers),
+          graded.correctCount,
+          graded.partialCount,
+          graded.wrongCount,
+          graded.answeredCount,
+          graded.tfStatementsCorrect,
+          graded.tfStatementsTotal,
+          graded.accuracyPoints,
+          graded.maxAccuracyPoints,
+          graded.speedBonus,
+          graded.accuracyPercent,
+          graded.score,
+          completionTime,
+          completedAt,
+          completedAt,
+          attemptId,
+        );
+
+      if (updateRes.changes === 0) {
+        return { status: 'already_submitted' };
+      }
+
+      return {
+        status: 'ok',
+        data: {
+          attemptId: row.attempt_id,
+          playerId: row.player_id,
+          displayName: row.display_name,
+          subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+          lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
+          questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
+          knowledgeLessonId: row.knowledge_lesson_id ?? null,
+          status: 'submitted',
+          selectedQuestionIds: answeredIds,
+          answers: graded.cleanAnswers,
+          scoringConfig,
+          correctCount: graded.correctCount,
+          partialCount: graded.partialCount,
+          wrongCount: graded.wrongCount,
+          totalQuestions: graded.answeredCount,
+          answeredCount: graded.answeredCount,
+          tfStatementsCorrect: graded.tfStatementsCorrect,
+          tfStatementsTotal: graded.tfStatementsTotal,
+          accuracyPoints: graded.accuracyPoints,
+          maxAccuracyPoints: graded.maxAccuracyPoints,
+          speedBonus: graded.speedBonus,
+          accuracyPercent: graded.accuracyPercent,
+          score: graded.score,
+          completionTime,
+          startedAt: row.started_at,
+          completedAt,
+          items: graded.items,
+        },
+      };
+    });
+  }
+
+  // ==================== LEADERBOARD ====================
+  getLeaderboard(
+    period: LeaderboardPeriod,
+    currentPlayerId: string | null,
+    subject: SubjectId | 'all' = 'all',
+    limit = 100,
+  ): LeaderboardEntry[] {
+    const startIso = getPeriodStartIso(period);
+    const clauses = ["status = 'submitted'"];
+    const params: (string | number)[] = [];
+
+    if (subject !== 'all') {
+      clauses.push('subject = ?');
+      params.push(subject);
+    }
+    if (startIso) {
+      clauses.push('completed_at >= ?');
+      params.push(startIso);
+    }
+    params.push(limit);
+
+    const sql = `
+      SELECT attempt_id, player_id, display_name, subject, score, accuracy_points, speed_bonus,
+             accuracy_percent, correct_count, total_questions, completion_time, completed_at
+      FROM attempts
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY score DESC, completion_time ASC, completed_at ASC, attempt_id ASC
+      LIMIT ?
+    `;
+
+    const rows = this.db.prepare(sql).all(...params) as Array<{
+      attempt_id: string;
+      player_id: string;
+      display_name: string;
+      subject: string;
+      score: number;
+      accuracy_points: number;
+      speed_bonus: number;
+      accuracy_percent: number;
+      correct_count: number;
+      total_questions: number;
+      completion_time: number;
+      completed_at: string;
+    }>;
+
+    return rows.map((row, index) => ({
+      rank: index + 1,
+      attemptId: row.attempt_id,
+      playerId: row.player_id,
+      displayName: row.display_name,
+      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      score: row.score,
+      accuracyPoints: row.accuracy_points,
+      speedBonus: row.speed_bonus,
+      accuracyPercent: row.accuracy_percent,
+      correctCount: row.correct_count,
+      totalQuestions: row.total_questions,
+      completionTime: row.completion_time,
+      completedAt: row.completed_at,
+      isCurrentPlayer: currentPlayerId !== null && row.player_id === currentPlayerId,
+    }));
+  }
+
+  getAdminLeaderboard(filter: {
+    subject?: SubjectId | 'all';
+    search?: string;
+  } = {}): { entries: LeaderboardEntry[]; players: AdminLeaderboardPlayerSummary[] } {
+    const clauses = ["status = 'submitted'"];
+    const params: string[] = [];
+
+    if (filter.subject && filter.subject !== 'all') {
+      clauses.push('subject = ?');
+      params.push(filter.subject);
+    }
+    if (filter.search && filter.search.trim().length > 0) {
+      const term = `%${filter.search.trim().toLowerCase()}%`;
+      clauses.push('(LOWER(display_name) LIKE ? OR LOWER(player_id) LIKE ?)');
+      params.push(term, term);
+    }
+
+    const sql = `
+      SELECT attempt_id, player_id, display_name, subject, score, accuracy_points, speed_bonus,
+             accuracy_percent, correct_count, total_questions, completion_time, completed_at
+      FROM attempts
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY score DESC, completion_time ASC, completed_at ASC, attempt_id ASC
+      LIMIT 500
+    `;
+
+    const rows = this.db.prepare(sql).all(...params) as Array<{
+      attempt_id: string;
+      player_id: string;
+      display_name: string;
+      subject: string;
+      score: number;
+      accuracy_points: number;
+      speed_bonus: number;
+      accuracy_percent: number;
+      correct_count: number;
+      total_questions: number;
+      completion_time: number;
+      completed_at: string;
+    }>;
+
+    const entries: LeaderboardEntry[] = rows.map((row, index) => ({
+      rank: index + 1,
+      attemptId: row.attempt_id,
+      playerId: row.player_id,
+      displayName: row.display_name,
+      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      score: row.score,
+      accuracyPoints: row.accuracy_points,
+      speedBonus: row.speed_bonus,
+      accuracyPercent: row.accuracy_percent,
+      correctCount: row.correct_count,
+      totalQuestions: row.total_questions,
+      completionTime: row.completion_time,
+      completedAt: row.completed_at,
+      isCurrentPlayer: false,
+    }));
+
+    const playerMap = new Map<string, AdminLeaderboardPlayerSummary>();
+    for (const entry of entries) {
+      const existing = playerMap.get(entry.playerId);
+      if (!existing) {
+        playerMap.set(entry.playerId, {
+          playerId: entry.playerId,
+          displayName: entry.displayName,
+          attemptCount: 1,
+          bestScore: entry.score,
+          subjects: [entry.subject],
+          latestCompletedAt: entry.completedAt,
+        });
+      } else {
+        existing.attemptCount += 1;
+        existing.bestScore = Math.max(existing.bestScore, entry.score);
+        if (!existing.subjects.includes(entry.subject)) {
+          existing.subjects.push(entry.subject);
+        }
+        if (entry.completedAt > existing.latestCompletedAt) {
+          existing.latestCompletedAt = entry.completedAt;
+          existing.displayName = entry.displayName;
+        }
+      }
+    }
+
+    const players = Array.from(playerMap.values()).sort(
+      (a, b) => b.bestScore - a.bestScore || b.latestCompletedAt.localeCompare(a.latestCompletedAt),
+    );
+
+    return { entries, players };
+  }
+
+  deleteSubmittedAttempt(attemptId: string): boolean {
+    return this.withTransaction(() => {
+      const res = this.db
+        .prepare("DELETE FROM attempts WHERE attempt_id = ? AND status = 'submitted'")
+        .run(attemptId);
+      return Number(res.changes) > 0;
+    });
+  }
+
+  deletePlayerLeaderboardAttempts(playerId: string, subject: SubjectId | 'all' = 'all'): number {
+    return this.withTransaction(() => {
+      const res =
+        subject === 'all'
+          ? this.db
+              .prepare("DELETE FROM attempts WHERE player_id = ? AND status = 'submitted'")
+              .run(playerId)
+          : this.db
+              .prepare(
+                "DELETE FROM attempts WHERE player_id = ? AND status = 'submitted' AND subject = ?",
+              )
+              .run(playerId, subject);
+      return Number(res.changes);
+    });
+  }
+
+  getTotalPlayersAndAttempts(): { players: number; submittedAttempts: number } {
+    const p = this.db.prepare('SELECT COUNT(*) as c FROM players').get() as { c: number };
+    const a = this.db
+      .prepare("SELECT COUNT(*) as c FROM attempts WHERE status = 'submitted'")
+      .get() as { c: number };
+    return { players: p.c, submittedAttempts: a.c };
+  }
+
+  // ==================== KNOWLEDGE HUB & VERSIONED CMS ====================
+  private seedKnowledgePayload(payload: KnowledgeSeedPayload): void {
+    const now = new Date().toISOString();
+    this.withTransaction(() => {
+      const insertChapter = this.db.prepare(
+        `INSERT OR IGNORE INTO knowledge_chapters (
+          id, subject, title, description, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const ch of payload.chapters) {
+        insertChapter.run(ch.id, ch.subject, ch.title, ch.description, ch.sortOrder, now, now);
+      }
+
+      const insertLesson = this.db.prepare(
+        `INSERT OR IGNORE INTO knowledge_lessons (
+          id, subject, chapter_id, lesson_key, title, summary, importance, source_note,
+          sort_order, status, content_md,
+          published_title, published_summary, published_importance, published_source_note, published_content_md,
+          published_version, current_version, has_unpublished_changes, is_published, published_at,
+          created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
+      );
+      const insertVersion = this.db.prepare(
+        `INSERT INTO knowledge_lesson_versions (
+          version_id, lesson_id, version_number, status, title, summary, importance,
+          source_note, content_md, change_note, created_at
+        ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+
+      for (const ls of payload.lessons) {
+        const isPub = ls.status === 'published' ? 1 : 0;
+        const res = insertLesson.run(
+          ls.id,
+          ls.subject,
+          ls.chapterId,
+          ls.lessonKey,
+          ls.title,
+          ls.summary,
+          ls.importance,
+          ls.sourceNote,
+          ls.sortOrder,
+          ls.status,
+          ls.contentMd,
+          isPub ? ls.title : null,
+          isPub ? ls.summary : null,
+          isPub ? ls.importance : null,
+          isPub ? ls.sourceNote : null,
+          isPub ? ls.contentMd : null,
+          isPub ? 1 : 0,
+          isPub,
+          isPub ? now : null,
+          now,
+          now,
+        );
+        if (Number(res.changes) > 0) {
+          insertVersion.run(
+            crypto.randomUUID(),
+            ls.id,
+            ls.status,
+            ls.title,
+            ls.summary,
+            ls.importance,
+            ls.sourceNote,
+            ls.contentMd,
+            ls.changeNote ?? 'Khởi tạo dữ liệu hệ thống',
+            now,
+          );
+        }
+      }
+    });
+  }
+
+  private getPlayerProgressMap(playerId?: string | null): Map<string, { isCompleted: boolean; isBookmarked: boolean }> {
+    const map = new Map<string, { isCompleted: boolean; isBookmarked: boolean }>();
+    if (!playerId) return map;
+    const rows = this.db
+      .prepare('SELECT lesson_id, is_completed, is_bookmarked FROM player_lesson_progress WHERE player_id = ?')
+      .all(playerId) as unknown as PlayerLessonProgressRow[];
+    for (const r of rows) {
+      map.set(r.lesson_id, {
+        isCompleted: r.is_completed === 1,
+        isBookmarked: r.is_bookmarked === 1,
+      });
+    }
+    return map;
+  }
+
+  private mapRowToStudentSummary(
+    row: KnowledgeLessonRow,
+    progressMap: Map<string, { isCompleted: boolean; isBookmarked: boolean }>,
+    qCounts: Record<string, LessonQuestionCounts>,
+  ): KnowledgeLessonSummary {
+    const prog = progressMap.get(row.id) ?? { isCompleted: false, isBookmarked: false };
+    const counts = row.lesson_key && qCounts[row.lesson_key]
+      ? qCounts[row.lesson_key]
+      : { total: 0, mcq: 0, trueFalse: 0 };
+    return {
+      id: row.id,
+      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      chapterId: row.chapter_id,
+      lessonKey: (row.lesson_key as LessonId | null) ?? null,
+      title: row.published_title ?? row.title,
+      summary: row.published_summary ?? row.summary,
+      importance: (row.published_importance ?? row.importance) as KnowledgeImportance,
+      sourceNote: row.published_source_note ?? row.source_note,
+      sortOrder: row.sort_order,
+      publishedVersion: row.published_version,
+      publishedAt: row.published_at,
+      isCompleted: prog.isCompleted,
+      isBookmarked: prog.isBookmarked,
+      questionCounts: counts,
+    };
+  }
+
+  getKnowledgeHub(subject: SubjectId, playerId?: string | null): KnowledgeHubResponse {
+    const chapters = (
+      this.db
+        .prepare('SELECT * FROM knowledge_chapters WHERE subject = ? ORDER BY sort_order ASC, created_at ASC')
+        .all(subject) as unknown as KnowledgeChapterRow[]
+    ).map(rowToKnowledgeChapter);
+
+    const rows = this.db
+      .prepare(
+        `SELECT l.* FROM knowledge_lessons l
+         JOIN knowledge_chapters c ON c.id = l.chapter_id
+         WHERE l.subject = ? AND l.is_published = 1 AND l.published_content_md IS NOT NULL
+         ORDER BY c.sort_order ASC, l.sort_order ASC, l.created_at ASC`,
+      )
+      .all(subject) as unknown as KnowledgeLessonRow[];
+
+    const progressMap = this.getPlayerProgressMap(playerId);
+    const qCounts = this.getLessonQuestionCounts(subject);
+    const lessons = rows.map((row) => this.mapRowToStudentSummary(row, progressMap, qCounts));
+
+    // Only keep chapters that have at least 1 published lesson for students
+    const publishedChapterIds = new Set(lessons.map((l) => l.chapterId));
+    const visibleChapters = chapters.filter((c) => publishedChapterIds.has(c.id));
+
+    return {
+      subject,
+      chapters: visibleChapters,
+      lessons,
+      stats: {
+        totalLessons: lessons.length,
+        coreCount: lessons.filter((l) => l.importance === 'trong_tam').length,
+        completedCount: lessons.filter((l) => l.isCompleted).length,
+        bookmarkedCount: lessons.filter((l) => l.isBookmarked).length,
+      },
+    };
+  }
+
+  getPublishedKnowledgeLesson(lessonId: string, playerId?: string | null): KnowledgeLessonDetail | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM knowledge_lessons
+         WHERE id = ? AND is_published = 1 AND published_content_md IS NOT NULL`,
+      )
+      .get(lessonId) as unknown as KnowledgeLessonRow | undefined;
+    if (!row) return null;
+
+    const subject = (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId;
+    const chapter = this.db
+      .prepare('SELECT title FROM knowledge_chapters WHERE id = ?')
+      .get(row.chapter_id) as { title: string } | undefined;
+
+    const ordered = this.db
+      .prepare(
+        `SELECT l.id, COALESCE(l.published_title, l.title) as title FROM knowledge_lessons l
+         JOIN knowledge_chapters c ON c.id = l.chapter_id
+         WHERE l.subject = ? AND l.is_published = 1 AND l.published_content_md IS NOT NULL
+         ORDER BY c.sort_order ASC, l.sort_order ASC, l.created_at ASC`,
+      )
+      .all(subject) as Array<{ id: string; title: string }>;
+
+    const idx = ordered.findIndex((item) => item.id === row.id);
+    const prevLesson = idx > 0 ? ordered[idx - 1] : null;
+    const nextLesson = idx >= 0 && idx < ordered.length - 1 ? ordered[idx + 1] : null;
+
+    const progressMap = this.getPlayerProgressMap(playerId);
+    const qCounts = this.getLessonQuestionCounts(subject);
+    const summary = this.mapRowToStudentSummary(row, progressMap, qCounts);
+
+    return {
+      ...summary,
+      contentMd: row.published_content_md!,
+      chapterTitle: chapter?.title ?? '',
+      prevLesson,
+      nextLesson,
+    };
+  }
+
+  updatePlayerLessonProgress(
+    playerId: string,
+    lessonId: string,
+    patch: { isCompleted?: boolean; isBookmarked?: boolean },
+  ): { lessonId: string; isCompleted: boolean; isBookmarked: boolean } | null {
+    const exists = this.db
+      .prepare('SELECT id FROM knowledge_lessons WHERE id = ? AND is_published = 1')
+      .get(lessonId);
+    if (!exists) return null;
+
+    const current = this.db
+      .prepare(
+        'SELECT is_completed, is_bookmarked FROM player_lesson_progress WHERE player_id = ? AND lesson_id = ?',
+      )
+      .get(playerId, lessonId) as { is_completed: number; is_bookmarked: number } | undefined;
+
+    const nextCompleted =
+      patch.isCompleted !== undefined ? (patch.isCompleted ? 1 : 0) : (current?.is_completed ?? 0);
+    const nextBookmarked =
+      patch.isBookmarked !== undefined ? (patch.isBookmarked ? 1 : 0) : (current?.is_bookmarked ?? 0);
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO player_lesson_progress (player_id, lesson_id, is_completed, is_bookmarked, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(player_id, lesson_id) DO UPDATE SET
+           is_completed = excluded.is_completed,
+           is_bookmarked = excluded.is_bookmarked,
+           updated_at = excluded.updated_at`,
+      )
+      .run(playerId, lessonId, nextCompleted, nextBookmarked, now);
+
+    return {
+      lessonId,
+      isCompleted: nextCompleted === 1,
+      isBookmarked: nextBookmarked === 1,
+    };
+  }
+
+  getPublishedKnowledgeCounts(): SubjectCounts {
+    const rows = this.db
+      .prepare(
+        `SELECT subject, COUNT(*) as total FROM knowledge_lessons
+         WHERE is_published = 1 AND published_content_md IS NOT NULL
+         GROUP BY subject`,
+      )
+      .all() as Array<{ subject: string; total: number }>;
+    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0 };
+    for (const r of rows) {
+      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12') {
+        counts[r.subject] = r.total;
+      }
+    }
+    return counts;
+  }
+
+  // ==================== ADMIN KNOWLEDGE CMS ====================
+  private mapRowToAdminLesson(
+    row: KnowledgeLessonRow,
+    qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>>,
+  ): AdminKnowledgeLesson {
+    const subject = (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId;
+    const qCounts = qCountsBySubject[subject];
+    const counts =
+      row.lesson_key && qCounts[row.lesson_key]
+        ? qCounts[row.lesson_key]
+        : { total: 0, mcq: 0, trueFalse: 0 };
+    return {
+      id: row.id,
+      subject,
+      chapterId: row.chapter_id,
+      lessonKey: (row.lesson_key as LessonId | null) ?? null,
+      title: row.title,
+      summary: row.summary,
+      importance: row.importance as KnowledgeImportance,
+      sourceNote: row.source_note,
+      sortOrder: row.sort_order,
+      status: row.status as KnowledgeStatus,
+      contentMd: row.content_md,
+      isPublished: row.is_published === 1,
+      hasUnpublishedChanges: row.has_unpublished_changes === 1,
+      currentVersion: row.current_version,
+      publishedVersion: row.published_version,
+      publishedTitle: row.published_title,
+      publishedAt: row.published_at,
+      questionCounts: counts,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  listAdminKnowledge(subject: SubjectId | 'all' = 'all'): {
+    chapters: KnowledgeChapter[];
+    lessons: AdminKnowledgeLesson[];
+  } {
+    const chapters = (
+      subject === 'all'
+        ? this.db
+            .prepare('SELECT * FROM knowledge_chapters ORDER BY subject ASC, sort_order ASC, created_at ASC')
+            .all()
+        : this.db
+            .prepare('SELECT * FROM knowledge_chapters WHERE subject = ? ORDER BY sort_order ASC, created_at ASC')
+            .all(subject)
+    ) as unknown as KnowledgeChapterRow[];
+
+    const lessonRows = (
+      subject === 'all'
+        ? this.db
+            .prepare(
+              `SELECT l.* FROM knowledge_lessons l
+               JOIN knowledge_chapters c ON c.id = l.chapter_id
+               ORDER BY l.subject ASC, c.sort_order ASC, l.sort_order ASC, l.created_at ASC`,
+            )
+            .all()
+        : this.db
+            .prepare(
+              `SELECT l.* FROM knowledge_lessons l
+               JOIN knowledge_chapters c ON c.id = l.chapter_id
+               WHERE l.subject = ?
+               ORDER BY c.sort_order ASC, l.sort_order ASC, l.created_at ASC`,
+            )
+            .all(subject)
+    ) as unknown as KnowledgeLessonRow[];
+
+    const qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>> = {
+      'lich-su-12': this.getLessonQuestionCounts('lich-su-12'),
+      'dia-ly-12': this.getLessonQuestionCounts('dia-ly-12'),
+    };
+
+    return {
+      chapters: chapters.map(rowToKnowledgeChapter),
+      lessons: lessonRows.map((r) => this.mapRowToAdminLesson(r, qCountsBySubject)),
+    };
+  }
+
+  getAdminKnowledgeLesson(id: string): AdminKnowledgeLesson | null {
+    const row = this.db
+      .prepare('SELECT * FROM knowledge_lessons WHERE id = ?')
+      .get(id) as unknown as KnowledgeLessonRow | undefined;
+    if (!row) return null;
+    const qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>> = {
+      'lich-su-12': this.getLessonQuestionCounts('lich-su-12'),
+      'dia-ly-12': this.getLessonQuestionCounts('dia-ly-12'),
+    };
+    return this.mapRowToAdminLesson(row, qCountsBySubject);
+  }
+
+  createKnowledgeChapter(input: {
+    id?: string;
+    subject: SubjectId;
+    title: string;
+    description: string;
+    sortOrder?: number;
+  }): KnowledgeChapter {
+    const now = new Date().toISOString();
+    const id = input.id?.trim() || `ch-${input.subject === 'dia-ly-12' ? 'dl' : 'ls'}-${crypto.randomUUID().slice(0, 8)}`;
+    const maxOrder = this.db
+      .prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM knowledge_chapters WHERE subject = ?')
+      .get(input.subject) as { m: number };
+    const sortOrder = input.sortOrder && input.sortOrder > 0 ? input.sortOrder : maxOrder.m + 10;
+
+    this.db
+      .prepare(
+        `INSERT INTO knowledge_chapters (id, subject, title, description, sort_order, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.subject, input.title, input.description, sortOrder, now, now);
+
+    return {
+      id,
+      subject: input.subject,
+      title: input.title,
+      description: input.description,
+      sortOrder,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  updateKnowledgeChapter(
+    id: string,
+    input: { title: string; description: string; sortOrder: number },
+  ): KnowledgeChapter | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE knowledge_chapters
+         SET title = ?, description = ?, sort_order = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(input.title, input.description, input.sortOrder, now, id);
+    if (Number(res.changes) === 0) return null;
+    const row = this.db
+      .prepare('SELECT * FROM knowledge_chapters WHERE id = ?')
+      .get(id) as unknown as KnowledgeChapterRow;
+    return rowToKnowledgeChapter(row);
+  }
+
+  deleteKnowledgeChapter(id: string): { ok: boolean; error?: string } {
+    const count = this.db
+      .prepare('SELECT COUNT(*) as c FROM knowledge_lessons WHERE chapter_id = ?')
+      .get(id) as { c: number };
+    if (count.c > 0) {
+      return {
+        ok: false,
+        error: `Chương này đang chứa ${count.c} bài học. Hãy chuyển hoặc xóa các bài học trước khi xóa chương.`,
+      };
+    }
+    const res = this.db.prepare('DELETE FROM knowledge_chapters WHERE id = ?').run(id);
+    if (Number(res.changes) === 0) {
+      return { ok: false, error: 'Không tìm thấy chương/chủ đề cần xóa.' };
+    }
+    return { ok: true };
+  }
+
+  createKnowledgeLesson(input: {
+    id?: string;
+    subject: SubjectId;
+    chapterId: string;
+    lessonKey: LessonId | null;
+    title: string;
+    summary: string;
+    importance: KnowledgeImportance;
+    sourceNote: string;
+    sortOrder?: number;
+    contentMd: string;
+    status?: KnowledgeStatus;
+    changeNote?: string;
+  }): AdminKnowledgeLesson {
+    return this.withTransaction(() => {
+      const ch = this.db
+        .prepare('SELECT id, subject FROM knowledge_chapters WHERE id = ?')
+        .get(input.chapterId) as { id: string; subject: string } | undefined;
+      if (!ch || ch.subject !== input.subject) {
+        throw new Error('Chương/chủ đề không tồn tại hoặc không thuộc môn học đã chọn.');
+      }
+
+      const now = new Date().toISOString();
+      const id =
+        input.id?.trim() ||
+        `${input.subject === 'dia-ly-12' ? 'dl12' : 'ls12'}-${crypto.randomUUID().slice(0, 8)}`;
+      const maxOrder = this.db
+        .prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM knowledge_lessons WHERE chapter_id = ?')
+        .get(input.chapterId) as { m: number };
+      const sortOrder = input.sortOrder && input.sortOrder > 0 ? input.sortOrder : maxOrder.m + 10;
+      const status: KnowledgeStatus = input.status ?? 'draft';
+      const isPub = status === 'published' ? 1 : 0;
+
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_lessons (
+            id, subject, chapter_id, lesson_key, title, summary, importance, source_note,
+            sort_order, status, content_md,
+            published_title, published_summary, published_importance, published_source_note, published_content_md,
+            published_version, current_version, has_unpublished_changes, is_published, published_at,
+            created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          input.subject,
+          input.chapterId,
+          input.lessonKey,
+          input.title,
+          input.summary,
+          input.importance,
+          input.sourceNote,
+          sortOrder,
+          status,
+          input.contentMd,
+          isPub ? input.title : null,
+          isPub ? input.summary : null,
+          isPub ? input.importance : null,
+          isPub ? input.sourceNote : null,
+          isPub ? input.contentMd : null,
+          isPub ? 1 : 0,
+          isPub,
+          isPub ? now : null,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_lesson_versions (
+            version_id, lesson_id, version_number, status, title, summary, importance,
+            source_note, content_md, change_note, created_at
+          ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          crypto.randomUUID(),
+          id,
+          status,
+          input.title,
+          input.summary,
+          input.importance,
+          input.sourceNote,
+          input.contentMd,
+          input.changeNote?.trim() || 'Tạo bài học mới',
+          now,
+        );
+
+      return this.getAdminKnowledgeLesson(id)!;
+    });
+  }
+
+  updateKnowledgeLesson(
+    id: string,
+    input: {
+      chapterId: string;
+      lessonKey: LessonId | null;
+      title: string;
+      summary: string;
+      importance: KnowledgeImportance;
+      sourceNote: string;
+      sortOrder: number;
+      contentMd: string;
+      changeNote?: string;
+    },
+  ): AdminKnowledgeLesson | null {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare('SELECT * FROM knowledge_lessons WHERE id = ?')
+        .get(id) as unknown as KnowledgeLessonRow | undefined;
+      if (!existing) return null;
+
+      const ch = this.db
+        .prepare('SELECT id, subject FROM knowledge_chapters WHERE id = ?')
+        .get(input.chapterId) as { id: string; subject: string } | undefined;
+      if (!ch || ch.subject !== existing.subject) {
+        throw new Error('Chương/chủ đề không tồn tại hoặc không thuộc cùng môn học.');
+      }
+
+      const now = new Date().toISOString();
+      const nextVersion = existing.current_version + 1;
+      // Editing an already-published lesson NEVER overwrites published_* columns:
+      // it creates a new working draft revision (status='draft', has_unpublished_changes=1).
+      const hasUnpublished = existing.is_published === 1 ? 1 : 0;
+      const nextStatus: KnowledgeStatus = 'draft';
+
+      this.db
+        .prepare(
+          `UPDATE knowledge_lessons SET
+            chapter_id = ?,
+            lesson_key = ?,
+            title = ?,
+            summary = ?,
+            importance = ?,
+            source_note = ?,
+            sort_order = ?,
+            status = ?,
+            content_md = ?,
+            current_version = ?,
+            has_unpublished_changes = ?,
+            updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          input.chapterId,
+          input.lessonKey,
+          input.title,
+          input.summary,
+          input.importance,
+          input.sourceNote,
+          input.sortOrder,
+          nextStatus,
+          input.contentMd,
+          nextVersion,
+          hasUnpublished,
+          now,
+          id,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_lesson_versions (
+            version_id, lesson_id, version_number, status, title, summary, importance,
+            source_note, content_md, change_note, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          crypto.randomUUID(),
+          id,
+          nextVersion,
+          nextStatus,
+          input.title,
+          input.summary,
+          input.importance,
+          input.sourceNote,
+          input.contentMd,
+          input.changeNote?.trim() ||
+            (existing.is_published === 1
+              ? 'Tạo bản nháp chỉnh sửa mới (giữ nguyên bản đang công khai)'
+              : 'Cập nhật bản nháp'),
+          now,
+        );
+
+      return this.getAdminKnowledgeLesson(id)!;
+    });
+  }
+
+  changeKnowledgeLessonStatus(
+    id: string,
+    input: { status: KnowledgeStatus; changeNote?: string; unpublish?: boolean },
+  ): AdminKnowledgeLesson | null {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare('SELECT * FROM knowledge_lessons WHERE id = ?')
+        .get(id) as unknown as KnowledgeLessonRow | undefined;
+      if (!existing) return null;
+
+      const now = new Date().toISOString();
+      const nextVersion = existing.current_version + 1;
+
+      if (input.status === 'published') {
+        this.db
+          .prepare(
+            `UPDATE knowledge_lessons SET
+              status = 'published',
+              published_title = title,
+              published_summary = summary,
+              published_importance = importance,
+              published_source_note = source_note,
+              published_content_md = content_md,
+              current_version = ?,
+              published_version = ?,
+              has_unpublished_changes = 0,
+              is_published = 1,
+              published_at = ?,
+              updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(nextVersion, nextVersion, now, now, id);
+      } else if (input.status === 'reviewed') {
+        this.db
+          .prepare(
+            `UPDATE knowledge_lessons SET
+              status = 'reviewed',
+              current_version = ?,
+              updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(nextVersion, now, id);
+      } else {
+        const nextIsPublished = input.unpublish ? 0 : existing.is_published;
+        const nextHasUnpublished = nextIsPublished === 1 ? 1 : 0;
+        this.db
+          .prepare(
+            `UPDATE knowledge_lessons SET
+              status = 'draft',
+              is_published = ?,
+              has_unpublished_changes = ?,
+              current_version = ?,
+              updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(nextIsPublished, nextHasUnpublished, nextVersion, now, id);
+      }
+
+      const defaultNote =
+        input.status === 'published'
+          ? 'Đăng công khai phiên bản mới'
+          : input.status === 'reviewed'
+            ? 'Đánh dấu đã rà soát (Reviewed)'
+            : input.unpublish
+              ? 'Gỡ khỏi chế độ công khai về Bản nháp'
+              : 'Chuyển trạng thái làm việc sang Bản nháp';
+
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_lesson_versions (
+            version_id, lesson_id, version_number, status, title, summary, importance,
+            source_note, content_md, change_note, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          crypto.randomUUID(),
+          id,
+          nextVersion,
+          input.status,
+          existing.title,
+          existing.summary,
+          existing.importance,
+          existing.source_note,
+          existing.content_md,
+          input.changeNote?.trim() || defaultNote,
+          now,
+        );
+
+      return this.getAdminKnowledgeLesson(id)!;
+    });
+  }
+
+  getKnowledgeLessonVersions(lessonId: string): KnowledgeLessonVersion[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM knowledge_lesson_versions
+         WHERE lesson_id = ?
+         ORDER BY version_number DESC, created_at DESC`,
+      )
+      .all(lessonId) as unknown as KnowledgeVersionRow[];
+    return rows.map(rowToKnowledgeVersion);
+  }
+
+  restoreKnowledgeLessonVersion(lessonId: string, versionId: string): AdminKnowledgeLesson | null {
+    return this.withTransaction(() => {
+      const existing = this.db
+        .prepare('SELECT * FROM knowledge_lessons WHERE id = ?')
+        .get(lessonId) as unknown as KnowledgeLessonRow | undefined;
+      if (!existing) return null;
+
+      const target = this.db
+        .prepare('SELECT * FROM knowledge_lesson_versions WHERE version_id = ? AND lesson_id = ?')
+        .get(versionId, lessonId) as unknown as KnowledgeVersionRow | undefined;
+      if (!target) return null;
+
+      const now = new Date().toISOString();
+      const nextVersion = existing.current_version + 1;
+      const hasUnpublished = existing.is_published === 1 ? 1 : 0;
+
+      // Restore safely into working draft (does not overwrite live published copy until published)
+      this.db
+        .prepare(
+          `UPDATE knowledge_lessons SET
+            title = ?,
+            summary = ?,
+            importance = ?,
+            source_note = ?,
+            content_md = ?,
+            status = 'draft',
+            current_version = ?,
+            has_unpublished_changes = ?,
+            updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          target.title,
+          target.summary,
+          target.importance,
+          target.source_note,
+          target.content_md,
+          nextVersion,
+          hasUnpublished,
+          now,
+          lessonId,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO knowledge_lesson_versions (
+            version_id, lesson_id, version_number, status, title, summary, importance,
+            source_note, content_md, change_note, created_at
+          ) VALUES (?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          crypto.randomUUID(),
+          lessonId,
+          nextVersion,
+          target.title,
+          target.summary,
+          target.importance,
+          target.source_note,
+          target.content_md,
+          `Khôi phục nội dung từ phiên bản v${target.version_number} vào bản nháp`,
+          now,
+        );
+
+      return this.getAdminKnowledgeLesson(lessonId)!;
+    });
+  }
+
+  reorderKnowledgeLessons(
+    items: Array<{ id: string; sortOrder: number; chapterId?: string }>,
+  ): void {
+    const now = new Date().toISOString();
+    this.withTransaction(() => {
+      const stmtWithChapter = this.db.prepare(
+        'UPDATE knowledge_lessons SET sort_order = ?, chapter_id = ?, updated_at = ? WHERE id = ?',
+      );
+      const stmtOnlyOrder = this.db.prepare(
+        'UPDATE knowledge_lessons SET sort_order = ?, updated_at = ? WHERE id = ?',
+      );
+      for (const item of items) {
+        if (item.chapterId) {
+          stmtWithChapter.run(item.sortOrder, item.chapterId, now, item.id);
+        } else {
+          stmtOnlyOrder.run(item.sortOrder, now, item.id);
+        }
+      }
+    });
+  }
+
+  deleteKnowledgeLesson(id: string): boolean {
+    return this.withTransaction(() => {
+      const res = this.db.prepare('DELETE FROM knowledge_lessons WHERE id = ?').run(id);
+      return Number(res.changes) > 0;
+    });
+  }
+}

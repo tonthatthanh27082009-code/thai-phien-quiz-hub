@@ -1,0 +1,451 @@
+import type {
+  ActiveAttemptResponse,
+  AdminKnowledgeLesson,
+  AdminLeaderboardPlayerSummary,
+  AnswerQuestionResponse,
+  AnswersMap,
+  AttemptSummary,
+  DifficultyLevel,
+  ImportPreviewRow,
+  KnowledgeChapter,
+  KnowledgeHubResponse,
+  KnowledgeImportance,
+  KnowledgeLessonDetail,
+  KnowledgeLessonVersion,
+  KnowledgeStatus,
+  LeaderboardEntry,
+  LeaderboardPeriod,
+  LessonId,
+  PlayerSession,
+  Question,
+  QuestionSource,
+  QuestionType,
+  QuestionTypeFilter,
+  ReviewStatus,
+  ScoringConfig,
+  SubjectCounts,
+  SubjectId,
+  SubmittedAttemptResponse,
+  UserAnswer,
+} from '@shared/types';
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    const message =
+      data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+        ? data.error
+        : `Yêu cầu thất bại (${res.status}).`;
+    throw new ApiError(res.status, message);
+  }
+  return data as T;
+}
+
+export interface SessionResponse {
+  authenticated: boolean;
+  player: PlayerSession | null;
+  approvedQuestionCount: number;
+  subjectCounts: SubjectCounts;
+  knowledgeCounts: SubjectCounts;
+  scoringConfig: ScoringConfig;
+}
+
+export interface AdminKnowledgeResponse {
+  subject: SubjectId | 'all';
+  chapters: KnowledgeChapter[];
+  lessons: AdminKnowledgeLesson[];
+  publishedCounts: SubjectCounts;
+}
+
+export interface MyAttemptsResponse {
+  activeAttempt: AttemptSummary | null;
+  recentAttempts: AttemptSummary[];
+  approvedQuestionCount: number;
+  subjectCounts: SubjectCounts;
+  scoringConfig: ScoringConfig;
+}
+
+export interface LeaderboardResponse {
+  period: LeaderboardPeriod;
+  subject: SubjectId | 'all';
+  entries: LeaderboardEntry[];
+  scoringConfig: ScoringConfig;
+}
+
+export interface BankStats {
+  totalActive: number;
+  approvedTotal: number;
+  needsReviewTotal: number;
+  approvedMcq: number;
+  approvedTrueFalse: number;
+  subjectCounts: SubjectCounts;
+  byLesson: Record<string, { approved: number; mcq: number; trueFalse: number; needsReview: number }>;
+  byDifficulty: Record<DifficultyLevel, number>;
+  bySource: Record<QuestionSource, number>;
+}
+
+export interface AdminQuestionsResponse {
+  questions: Question[];
+  stats: BankStats;
+  usage: { players: number; submittedAttempts: number };
+}
+
+export interface AdminLeaderboardResponse {
+  subject: SubjectId | 'all';
+  entries: LeaderboardEntry[];
+  players: AdminLeaderboardPlayerSummary[];
+  usage: { players: number; submittedAttempts: number };
+}
+
+export interface ImportPreviewResponse {
+  total: number;
+  createCount: number;
+  updateCount: number;
+  errorCount: number;
+  rows: ImportPreviewRow[];
+}
+
+export interface ImportCommitResponse {
+  created: number;
+  updated: number;
+  skippedErrors: number;
+  stats: BankStats;
+}
+
+export const api = {
+  getSession: () => requestJson<SessionResponse>('/api/session'),
+
+  loginPlayer: (accessCode: string, displayName: string, forceNewPlayer = false) =>
+    requestJson<SessionResponse>('/api/session', {
+      method: 'POST',
+      body: JSON.stringify({ accessCode, displayName, forceNewPlayer }),
+    }),
+
+  logoutPlayer: () => requestJson<{ ok: true }>('/api/session/logout', { method: 'POST' }),
+
+  getMyAttempts: () => requestJson<MyAttemptsResponse>('/api/attempts/me'),
+
+  createAttempt: (
+    subject: SubjectId,
+    questionCount: number,
+    options?: {
+      lesson?: LessonId | null;
+      questionType?: QuestionTypeFilter;
+      knowledgeLessonId?: string | null;
+    },
+  ) =>
+    requestJson<ActiveAttemptResponse>('/api/attempts', {
+      method: 'POST',
+      body: JSON.stringify({
+        subject,
+        questionCount,
+        ...(options?.lesson ? { lesson: options.lesson } : {}),
+        ...(options?.questionType ? { questionType: options.questionType } : {}),
+        ...(options?.knowledgeLessonId ? { knowledgeLessonId: options.knowledgeLessonId } : {}),
+      }),
+    }),
+
+  getAttempt: (attemptId: string) =>
+    requestJson<ActiveAttemptResponse | SubmittedAttemptResponse>(`/api/attempts/${attemptId}`),
+
+  saveProgress: (attemptId: string, answers: AnswersMap) =>
+    requestJson<{ status: 'ok'; answeredCount: number; updatedAt: string }>(
+      `/api/attempts/${attemptId}/progress`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ answers }),
+      },
+    ),
+
+  answerQuestion: (attemptId: string, questionId: string, answer: UserAnswer) =>
+    requestJson<AnswerQuestionResponse>(`/api/attempts/${attemptId}/answer`, {
+      method: 'POST',
+      body: JSON.stringify({ questionId, answer }),
+    }),
+
+  abandonAttempt: (attemptId: string) =>
+    requestJson<{ ok: true }>(`/api/attempts/${attemptId}/abandon`, { method: 'POST' }),
+
+  submitAttempt: (attemptId: string) =>
+    requestJson<SubmittedAttemptResponse>(`/api/attempts/${attemptId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  getLeaderboard: (period: LeaderboardPeriod, subject: SubjectId | 'all' = 'all') =>
+    requestJson<LeaderboardResponse>(
+      `/api/leaderboard?period=${encodeURIComponent(period)}&subject=${encodeURIComponent(subject)}`,
+    ),
+
+  // Student Knowledge Hub
+  getKnowledgeHub: (subject: SubjectId) =>
+    requestJson<KnowledgeHubResponse>(`/api/knowledge?subject=${encodeURIComponent(subject)}`),
+
+  getKnowledgeLesson: (lessonId: string) =>
+    requestJson<{ lesson: KnowledgeLessonDetail }>(
+      `/api/knowledge/lessons/${encodeURIComponent(lessonId)}`,
+    ),
+
+  updateLessonProgress: (
+    lessonId: string,
+    patch: { isCompleted?: boolean; isBookmarked?: boolean },
+  ) =>
+    requestJson<{ lessonId: string; isCompleted: boolean; isBookmarked: boolean }>(
+      `/api/knowledge/lessons/${encodeURIComponent(lessonId)}/progress`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      },
+    ),
+
+  // Admin
+  getAdminSession: () => requestJson<{ authenticated: boolean }>('/api/admin/session'),
+
+  loginAdmin: (password: string) =>
+    requestJson<{ authenticated: boolean }>('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  logoutAdmin: () => requestJson<{ ok: true }>('/api/admin/logout', { method: 'POST' }),
+
+  getAdminQuestions: (params: {
+    subject?: SubjectId | 'all';
+    lesson?: LessonId | 'all';
+    questionType?: QuestionType | 'all';
+    difficulty?: DifficultyLevel | 'all';
+    source?: QuestionSource | 'all';
+    reviewStatus?: ReviewStatus | 'all';
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v && v !== 'all') qs.set(k, v);
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<AdminQuestionsResponse>(`/api/admin/questions${suffix}`);
+  },
+
+  createQuestion: (payload: Record<string, unknown>) =>
+    requestJson<{ question: Question; stats: BankStats }>('/api/admin/questions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateQuestion: (id: string, payload: Record<string, unknown>) =>
+    requestJson<{ question: Question; stats: BankStats }>(
+      `/api/admin/questions/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteQuestion: (id: string) =>
+    requestJson<{ ok: true; stats: BankStats }>(
+      `/api/admin/questions/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+
+  previewImport: (file: File, defaultSubject: SubjectId = 'lich-su-12') => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('defaultSubject', defaultSubject);
+    return requestJson<ImportPreviewResponse>('/api/admin/questions/import/preview', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  commitImport: (file: File, defaultSubject: SubjectId = 'lich-su-12') => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('defaultSubject', defaultSubject);
+    return requestJson<ImportCommitResponse>('/api/admin/questions/import/commit', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
+  getAdminLeaderboard: (params: { subject?: SubjectId | 'all'; search?: string }) => {
+    const qs = new URLSearchParams();
+    if (params.subject && params.subject !== 'all') qs.set('subject', params.subject);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<AdminLeaderboardResponse>(`/api/admin/leaderboard${suffix}`);
+  },
+
+  deleteLeaderboardAttempt: (attemptId: string) =>
+    requestJson<{ ok: true; deletedCount: number; usage: { players: number; submittedAttempts: number } }>(
+      `/api/admin/leaderboard/attempts/${encodeURIComponent(attemptId)}`,
+      { method: 'DELETE' },
+    ),
+
+  deletePlayerLeaderboard: (playerId: string, subject: SubjectId | 'all' = 'all') =>
+    requestJson<{
+      ok: true;
+      deletedCount: number;
+      playerId: string;
+      subject: SubjectId | 'all';
+      usage: { players: number; submittedAttempts: number };
+    }>(
+      `/api/admin/leaderboard/players/${encodeURIComponent(playerId)}?subject=${encodeURIComponent(subject)}`,
+      { method: 'DELETE' },
+    ),
+
+  getAdminSettings: () =>
+    requestJson<{
+      scoringConfig: ScoringConfig;
+      stats: BankStats;
+      usage: { players: number; submittedAttempts: number };
+    }>('/api/admin/settings'),
+
+  // Admin Knowledge CMS
+  getAdminKnowledge: (subject: SubjectId | 'all' = 'all') =>
+    requestJson<AdminKnowledgeResponse>(
+      `/api/admin/knowledge?subject=${encodeURIComponent(subject)}`,
+    ),
+
+  createKnowledgeChapter: (payload: {
+    subject: SubjectId;
+    title: string;
+    description: string;
+    sortOrder?: number;
+  }) =>
+    requestJson<{ chapter: KnowledgeChapter }>('/api/admin/knowledge/chapters', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKnowledgeChapter: (
+    chapterId: string,
+    payload: { subject: SubjectId; title: string; description: string; sortOrder: number },
+  ) =>
+    requestJson<{ chapter: KnowledgeChapter }>(
+      `/api/admin/knowledge/chapters/${encodeURIComponent(chapterId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteKnowledgeChapter: (chapterId: string) =>
+    requestJson<{ ok: true }>(`/api/admin/knowledge/chapters/${encodeURIComponent(chapterId)}`, {
+      method: 'DELETE',
+    }),
+
+  createKnowledgeLesson: (payload: {
+    subject: SubjectId;
+    chapterId: string;
+    lessonKey: LessonId | null;
+    title: string;
+    summary: string;
+    importance: KnowledgeImportance;
+    sourceNote: string;
+    sortOrder?: number;
+    contentMd: string;
+    status?: KnowledgeStatus;
+    changeNote?: string;
+  }) =>
+    requestJson<{ lesson: AdminKnowledgeLesson }>('/api/admin/knowledge/lessons', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKnowledgeLesson: (
+    lessonId: string,
+    payload: {
+      subject: SubjectId;
+      chapterId: string;
+      lessonKey: LessonId | null;
+      title: string;
+      summary: string;
+      importance: KnowledgeImportance;
+      sourceNote: string;
+      sortOrder: number;
+      contentMd: string;
+      changeNote?: string;
+    },
+  ) =>
+    requestJson<{ lesson: AdminKnowledgeLesson }>(
+      `/api/admin/knowledge/lessons/${encodeURIComponent(lessonId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  changeKnowledgeLessonStatus: (
+    lessonId: string,
+    payload: { status: KnowledgeStatus; changeNote?: string; unpublish?: boolean },
+  ) =>
+    requestJson<{ lesson: AdminKnowledgeLesson }>(
+      `/api/admin/knowledge/lessons/${encodeURIComponent(lessonId)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  getKnowledgeLessonVersions: (lessonId: string) =>
+    requestJson<{ lesson: AdminKnowledgeLesson; versions: KnowledgeLessonVersion[] }>(
+      `/api/admin/knowledge/lessons/${encodeURIComponent(lessonId)}/versions`,
+    ),
+
+  restoreKnowledgeLessonVersion: (lessonId: string, versionId: string) =>
+    requestJson<{ lesson: AdminKnowledgeLesson }>(
+      `/api/admin/knowledge/lessons/${encodeURIComponent(lessonId)}/versions/${encodeURIComponent(versionId)}/restore`,
+      { method: 'POST' },
+    ),
+
+  reorderKnowledgeLessons: (items: Array<{ id: string; sortOrder: number; chapterId?: string }>) =>
+    requestJson<{ ok: true }>('/api/admin/knowledge/lessons/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+
+  deleteKnowledgeLesson: (lessonId: string) =>
+    requestJson<{ ok: true }>(`/api/admin/knowledge/lessons/${encodeURIComponent(lessonId)}`, {
+      method: 'DELETE',
+    }),
+
+  updateAdminSettings: (payload: {
+    scoringConfig?: ScoringConfig;
+    newAccessCode?: string;
+    currentAdminPassword?: string;
+    newAdminPassword?: string;
+  }) =>
+    requestJson<{
+      ok: true;
+      scoringConfig: ScoringConfig;
+      accessCodeUpdated: boolean;
+      adminPasswordUpdated: boolean;
+    }>('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+};
