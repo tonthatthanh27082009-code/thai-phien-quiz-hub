@@ -50,6 +50,7 @@ export function createApp(config: AppConfig = {}): {
     process.env.ADMIN_PASSWORD ??
     crypto.randomBytes(24).toString('hex');
   const databaseUrl = (config.databaseUrl ?? process.env.DATABASE_URL ?? '').trim();
+  const directDatabaseUrl = (process.env.DATABASE_URL_UNPOOLED ?? '').trim() || undefined;
 
   const sessionSecret = config.sessionSecret ?? loadOrCreateSessionSecret(dataDir);
 
@@ -57,6 +58,7 @@ export function createApp(config: AppConfig = {}): {
   if (databaseUrl) {
     store = new PgQuizStore({
       databaseUrl,
+      directDatabaseUrl,
       seedPath,
       geoSeedPath,
       knowledgeSeedPath,

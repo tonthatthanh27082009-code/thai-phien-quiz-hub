@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import { loadAppEnv, describePgConnectionSafe } from '../server/loadEnv.js';
+loadAppEnv();
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -169,26 +170,71 @@ async function ensurePgSchema(pool: Pool): Promise<void> {
 }
 
 async function run() {
-  const databaseUrl = (process.env.DATABASE_URL ?? '').trim();
+  const isDryRun = process.argv.includes('--dry-run');
+  // Per Neon best practices, prefer direct (non-pooled) DATABASE_URL_UNPOOLED for migrations.
+  const directUrl = (process.env.DATABASE_URL_UNPOOLED ?? '').trim();
+  const pooledUrl = (process.env.DATABASE_URL ?? '').trim();
+  const databaseUrl = directUrl || pooledUrl;
+
   if (!databaseUrl) {
-    console.error('Missing DATABASE_URL environment variable.');
-    console.error(
-      'Usage (PowerShell): $env:DATABASE_URL="postgresql://..."; npm.cmd run migrate:pg',
-    );
+    console.error('Missing DATABASE_URL_UNPOOLED / DATABASE_URL environment variable.');
+    console.error('Run `neon deploy` / `neon env pull` or set DATABASE_URL_UNPOOLED first.');
     process.exit(1);
   }
 
+  const connInfo = describePgConnectionSafe(databaseUrl);
   const sqlitePath = path.resolve(process.cwd(), process.env.DB_PATH ?? 'data/quiz.sqlite');
   if (!fs.existsSync(sqlitePath)) {
     console.error(`Source SQLite database not found at: ${sqlitePath}`);
     process.exit(1);
   }
 
-  console.log(`Reading source SQLite (read-only): ${sqlitePath}`);
+  console.log(`Mode: ${isDryRun ? 'DRY-RUN (read-only pre-flight safety check)' : 'LIVE MIGRATION'}`);
+  console.log(`Source SQLite (read-only): ${sqlitePath}`);
+  console.log(
+    `Target PostgreSQL: host=${connInfo.host} db=${connInfo.database} connection=${
+      connInfo.pooled ? 'pooled (fallback)' : 'direct/unpooled (recommended)'
+    }`,
+  );
+
   const sqlite = new DatabaseSync(sqlitePath, { readOnly: true });
   const pool = new Pool(buildPgPoolConfig(databaseUrl));
 
   try {
+    // Connectivity & existing target state check before any write
+    const ping = await pool.query<{ version: string; current_db: string }>(
+      'SELECT version() as version, current_database() as current_db',
+    );
+    console.log(
+      `Connected OK -> database="${ping.rows[0]?.current_db}", ${String(
+        ping.rows[0]?.version ?? '',
+      ).split(',')[0]}`,
+    );
+
+    if (isDryRun) {
+      console.log('\n=== DRY-RUN PRE-FLIGHT COMPARISON (Source SQLite vs Target PostgreSQL) ===');
+      for (const table of TABLES_IN_ORDER) {
+        const sqCount = Number(
+          (sqlite.prepare(`SELECT COUNT(*) as c FROM ${table}`).get() as { c: number }).c,
+        );
+        const existsRes = await pool.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM information_schema.tables
+             WHERE table_schema = 'public' AND table_name = $1
+           ) as exists`,
+          [table],
+        );
+        let pgLabel = 'not created yet';
+        if (existsRes.rows[0]?.exists) {
+          const pgRes = await pool.query<{ c: string }>(`SELECT COUNT(*) as c FROM ${table}`);
+          pgLabel = `${pgRes.rows[0]?.c ?? 0} existing rows`;
+        }
+        console.log(`  ${table}: SQLite=${sqCount} rows | Target PG=${pgLabel}`);
+      }
+      console.log('\nDRY-RUN PASSED: Connection healthy, source SQLite untouched, zero writes made.');
+      return;
+    }
+
     await ensurePgSchema(pool);
 
     const client = await pool.connect();

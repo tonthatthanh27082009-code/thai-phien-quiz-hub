@@ -9,3 +9,4 @@ data/quiz.sqlite-wal
 data/backups/
 data/.session-secret
 data/test-*.sqlite*
+.neon

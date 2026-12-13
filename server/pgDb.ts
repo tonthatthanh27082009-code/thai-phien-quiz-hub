@@ -267,6 +267,7 @@ export function buildPgPoolConfig(databaseUrl: string) {
 
 export interface PgQuizStoreOptions {
   databaseUrl: string;
+  directDatabaseUrl?: string;
   seedPath: string;
   geoSeedPath?: string;
   knowledgeSeedPath?: string;
@@ -316,7 +317,15 @@ export class PgQuizStore implements QuizStoreLike {
   }
 
   private async migrate(): Promise<void> {
-    await this.pool.query(`
+    // Per Neon best practices: run DDL schema migrations on direct (unpooled) URL when available.
+    const migrationPool =
+      this.options.directDatabaseUrl &&
+      this.options.directDatabaseUrl !== this.options.databaseUrl
+        ? new Pool(buildPgPoolConfig(this.options.directDatabaseUrl))
+        : null;
+    const targetPool = migrationPool ?? this.pool;
+    try {
+      await targetPool.query(`
       CREATE TABLE IF NOT EXISTS players (
         player_id TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
@@ -464,6 +473,11 @@ export class PgQuizStore implements QuizStoreLike {
         PRIMARY KEY (player_id, lesson_id)
       );
     `);
+    } finally {
+      if (migrationPool) {
+        await migrationPool.end();
+      }
+    }
   }
 
   private async seedDefaults(): Promise<void> {
