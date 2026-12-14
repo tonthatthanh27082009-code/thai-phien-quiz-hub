@@ -1,12 +1,17 @@
 import { z } from 'zod';
-import type {
-  HistoryLessonId,
-  LessonId,
-  McqOptionKey,
-  Question,
-  StatementKey,
-  SubjectId,
-  TfAnswer,
+import {
+  FEEDBACK_LIMITS,
+  validateGoogleDriveUrl,
+  type FeedbackCategory,
+  type FeedbackStatus,
+  type FeedbackSubject,
+  type HistoryLessonId,
+  type LessonId,
+  type McqOptionKey,
+  type Question,
+  type StatementKey,
+  type SubjectId,
+  type TfAnswer,
 } from '../shared/types.js';
 
 export const SUBJECT_IDS: [SubjectId, ...SubjectId[]] = ['lich-su-12', 'dia-ly-12'];
@@ -152,6 +157,93 @@ export const knowledgeReorderSchema = z.object({
 export const lessonProgressPatchSchema = z.object({
   isCompleted: z.boolean().optional(),
   isBookmarked: z.boolean().optional(),
+});
+
+export const FEEDBACK_CATEGORY_VALUES: [FeedbackCategory, ...FeedbackCategory[]] = [
+  'add_question',
+  'add_theory',
+  'report_error',
+  'share_material',
+  'ui_feature',
+  'other',
+];
+
+export const FEEDBACK_SUBJECT_VALUES: [FeedbackSubject, ...FeedbackSubject[]] = [
+  'lich-su-12',
+  'dia-ly-12',
+  'both',
+  'none',
+];
+
+export const FEEDBACK_STATUS_VALUES: [FeedbackStatus, ...FeedbackStatus[]] = [
+  'new',
+  'reviewing',
+  'accepted',
+  'resolved',
+  'rejected',
+];
+
+export const createFeedbackSchema = z
+  .object({
+    category: z.enum(FEEDBACK_CATEGORY_VALUES, {
+      errorMap: () => ({ message: 'Vui lòng chọn loại đóng góp hợp lệ.' }),
+    }),
+    subject: z.enum(FEEDBACK_SUBJECT_VALUES, {
+      errorMap: () => ({ message: 'Vui lòng chọn môn học liên quan hợp lệ.' }),
+    }),
+    title: z
+      .string()
+      .trim()
+      .min(
+        FEEDBACK_LIMITS.titleMin,
+        `Tiêu đề đóng góp cần ít nhất ${FEEDBACK_LIMITS.titleMin} kí tự.`,
+      )
+      .max(
+        FEEDBACK_LIMITS.titleMax,
+        `Tiêu đề đóng góp tối đa ${FEEDBACK_LIMITS.titleMax} kí tự.`,
+      ),
+    content: z
+      .string()
+      .trim()
+      .min(
+        FEEDBACK_LIMITS.contentMin,
+        `Nội dung chi tiết cần ít nhất ${FEEDBACK_LIMITS.contentMin} kí tự.`,
+      )
+      .max(
+        FEEDBACK_LIMITS.contentMax,
+        `Nội dung chi tiết tối đa ${FEEDBACK_LIMITS.contentMax} kí tự.`,
+      ),
+    driveUrl: z
+      .string()
+      .trim()
+      .nullable()
+      .optional()
+      .transform((v) => (v && v.length > 0 ? v : null)),
+  })
+  .superRefine((val, ctx) => {
+    if (val.driveUrl) {
+      const check = validateGoogleDriveUrl(val.driveUrl);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: check.error,
+          path: ['driveUrl'],
+        });
+      }
+    }
+  })
+  .transform((val) => {
+    if (!val.driveUrl) {
+      return { ...val, driveUrl: null as string | null };
+    }
+    const check = validateGoogleDriveUrl(val.driveUrl);
+    return { ...val, driveUrl: check.valid ? check.normalized : null };
+  });
+
+export const feedbackStatusUpdateSchema = z.object({
+  status: z.enum(FEEDBACK_STATUS_VALUES, {
+    errorMap: () => ({ message: 'Trạng thái xử lý không hợp lệ.' }),
+  }),
 });
 
 export const answersBodySchema = z.object({

@@ -561,3 +561,199 @@ export interface KnowledgeLessonVersion {
   changeNote: string;
   createdAt: string;
 }
+
+// ==================== STUDENT FEEDBACK ("ĐÓNG GÓP Ý KIẾN") ====================
+
+export type FeedbackCategory =
+  | 'add_question'
+  | 'add_theory'
+  | 'report_error'
+  | 'share_material'
+  | 'ui_feature'
+  | 'other';
+
+export type FeedbackSubject = 'lich-su-12' | 'dia-ly-12' | 'both' | 'none';
+
+export type FeedbackStatus = 'new' | 'reviewing' | 'accepted' | 'resolved' | 'rejected';
+
+export const FEEDBACK_CATEGORIES: readonly FeedbackCategory[] = [
+  'add_question',
+  'add_theory',
+  'report_error',
+  'share_material',
+  'ui_feature',
+  'other',
+] as const;
+
+export const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {
+  add_question: 'Đề xuất bổ sung câu hỏi',
+  add_theory: 'Đề xuất bổ sung lý thuyết',
+  report_error: 'Báo lỗi câu hỏi hoặc đáp án',
+  share_material: 'Gửi đề cương, tài liệu ôn tập',
+  ui_feature: 'Góp ý giao diện hoặc chức năng website',
+  other: 'Ý kiến khác',
+};
+
+export const FEEDBACK_SUBJECTS: readonly FeedbackSubject[] = [
+  'lich-su-12',
+  'dia-ly-12',
+  'both',
+  'none',
+] as const;
+
+export const FEEDBACK_SUBJECT_LABELS: Record<FeedbackSubject, string> = {
+  'lich-su-12': 'Lịch sử',
+  'dia-ly-12': 'Địa lý',
+  both: 'Cả hai',
+  none: 'Không liên quan đến môn học',
+};
+
+export const FEEDBACK_STATUSES: readonly FeedbackStatus[] = [
+  'new',
+  'reviewing',
+  'accepted',
+  'resolved',
+  'rejected',
+] as const;
+
+export const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
+  new: 'Mới',
+  reviewing: 'Đang xem xét',
+  accepted: 'Đã tiếp nhận',
+  resolved: 'Đã xử lý',
+  rejected: 'Không phù hợp',
+};
+
+export const FEEDBACK_LIMITS = {
+  titleMin: 5,
+  titleMax: 150,
+  contentMin: 10,
+  contentMax: 3000,
+  driveUrlMax: 500,
+} as const;
+
+const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{10,120}$/;
+
+/**
+ * Validates and normalizes an optional Google Drive share URL.
+ * Strictly allows HTTPS links on drive.google.com (files/folders/open/uc/folderview)
+ * and docs.google.com (Google Docs/Sheets/Slides stored in Drive).
+ * Rejects arbitrary domains, non-HTTPS protocols, credentials, ports, and control chars.
+ */
+export function validateGoogleDriveUrl(
+  raw: string,
+): { valid: true; normalized: string | null } | { valid: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, normalized: null };
+  }
+  if (trimmed.length > FEEDBACK_LIMITS.driveUrlMax) {
+    return {
+      valid: false,
+      error: `Đường dẫn Google Drive tối đa ${FEEDBACK_LIMITS.driveUrlMax} kí tự.`,
+    };
+  }
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return {
+      valid: false,
+      error: 'Đường dẫn Google Drive không được chứa khoảng trắng hoặc kí tự không hợp lệ.',
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: 'Đường dẫn Google Drive không đúng định dạng URL.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return {
+      valid: false,
+      error: 'Chỉ chấp nhận đường dẫn Google Drive sử dụng giao thức HTTPS.',
+    };
+  }
+  if (parsed.username || parsed.password || parsed.port) {
+    return { valid: false, error: 'Đường dẫn Google Drive không hợp lệ.' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const pathname = parsed.pathname;
+
+  if (host === 'drive.google.com') {
+    const isFile = /^\/file(\/u\/\d+)?\/d\/[A-Za-z0-9_-]{10,120}(\/|$)/.test(pathname);
+    const isFolder =
+      /^\/drive(\/u\/\d+|\/mobile)?\/folders\/[A-Za-z0-9_-]{10,120}(\/|$)/.test(pathname);
+    const idParam = parsed.searchParams.get('id') ?? '';
+    const isIdQuery =
+      (pathname === '/open' || pathname === '/uc' || pathname === '/folderview') &&
+      DRIVE_ID_PATTERN.test(idParam);
+
+    if (isFile || isFolder || isIdQuery) {
+      return { valid: true, normalized: parsed.toString() };
+    }
+    return {
+      valid: false,
+      error:
+        'Vui lòng dán đúng đường dẫn chia sẻ tệp hoặc thư mục Google Drive (ví dụ: https://drive.google.com/file/d/... hoặc https://drive.google.com/drive/folders/...).',
+    };
+  }
+
+  if (host === 'docs.google.com') {
+    const isDriveDoc =
+      /^\/(document|spreadsheets|presentation)(\/u\/\d+)?\/d\/[A-Za-z0-9_-]{10,120}(\/|$)/.test(
+        pathname,
+      );
+    if (isDriveDoc) {
+      return { valid: true, normalized: parsed.toString() };
+    }
+    return {
+      valid: false,
+      error: 'Chỉ chấp nhận link Google Drive hoặc tệp Google Docs / Sheets / Slides hợp lệ.',
+    };
+  }
+
+  return {
+    valid: false,
+    error: 'Chỉ chấp nhận đường dẫn Google Drive hợp lệ (drive.google.com hoặc tệp Google Docs/Sheets/Slides).',
+  };
+}
+
+export interface FeedbackItem {
+  id: string;
+  playerId: string;
+  senderName: string;
+  category: FeedbackCategory;
+  subject: FeedbackSubject;
+  title: string;
+  content: string;
+  driveUrl: string | null;
+  status: FeedbackStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FeedbackSubmitResponse {
+  id: string;
+  senderName: string;
+  category: FeedbackCategory;
+  subject: FeedbackSubject;
+  title: string;
+  driveUrl: string | null;
+  status: FeedbackStatus;
+  createdAt: string;
+}
+
+export interface AdminFeedbackStats {
+  total: number;
+  newCount: number;
+  reviewingCount: number;
+  acceptedCount: number;
+  resolvedCount: number;
+  rejectedCount: number;
+}
+
+export interface AdminFeedbackListResponse {
+  items: FeedbackItem[];
+  stats: AdminFeedbackStats;
+}

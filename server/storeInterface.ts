@@ -1,9 +1,15 @@
 import type {
   ActiveAttemptResponse,
+  AdminFeedbackListResponse,
+  AdminFeedbackStats,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
   AnswerQuestionResponse,
   AttemptSummary,
+  FeedbackCategory,
+  FeedbackItem,
+  FeedbackStatus,
+  FeedbackSubject,
   KnowledgeChapter,
   KnowledgeHubResponse,
   KnowledgeImportance,
@@ -211,4 +217,27 @@ export interface QuizStoreLike {
     items: Array<{ id: string; sortOrder: number; chapterId?: string }>,
   ): MaybePromise<void>;
   deleteKnowledgeLesson(id: string): MaybePromise<boolean>;
+
+  // Student Feedback ("Đóng góp ý kiến")
+  countRecentFeedbackByPlayer(playerId: string, sinceIso: string): MaybePromise<number>;
+  createFeedback(input: {
+    playerId: string;
+    senderName: string;
+    category: FeedbackCategory;
+    subject: FeedbackSubject;
+    title: string;
+    content: string;
+    driveUrl: string | null;
+  }): MaybePromise<FeedbackItem>;
+  listAdminFeedback(filter?: {
+    subject?: FeedbackSubject | 'all';
+    category?: FeedbackCategory | 'all';
+    status?: FeedbackStatus | 'all';
+    search?: string;
+    limit?: number;
+  }): MaybePromise<AdminFeedbackListResponse>;
+  getFeedbackById(id: string): MaybePromise<FeedbackItem | null>;
+  getFeedbackStats(): MaybePromise<AdminFeedbackStats>;
+  updateFeedbackStatus(id: string, status: FeedbackStatus): MaybePromise<FeedbackItem | null>;
+  deleteFeedback(id: string): MaybePromise<boolean>;
 }

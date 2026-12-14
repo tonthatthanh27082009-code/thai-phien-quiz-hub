@@ -1,4 +1,4 @@
-import { BookOpen, LogOut, Trophy, User } from 'lucide-react';
+import { BookOpen, LogOut, MessageSquarePlus, Trophy, User } from 'lucide-react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../context/SessionContext';
 
@@ -14,6 +14,7 @@ export function Header() {
 
   const isKnowledge = location.pathname.startsWith('/knowledge');
   const isLeaderboard = location.pathname.startsWith('/leaderboard');
+  const isFeedback = location.pathname.startsWith('/feedback');
 
   return (
     <header className="border-b border-slate-200 bg-white">
@@ -21,37 +22,48 @@ export function Header() {
         <div className="flex min-w-0 items-center gap-3 sm:gap-5">
           <Link
             to="/"
-            className="inline-flex min-w-0 items-center gap-2 text-sm font-bold tracking-tight text-slate-900 hover:text-accent sm:text-base"
+            className="inline-flex shrink-0 items-center gap-2 text-sm font-bold tracking-tight text-slate-900 hover:text-accent sm:text-base"
           >
             <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-accent text-xs font-bold text-white">
               TP
             </span>
-            <span className="truncate">THÁI PHIÊN QUIZ HUB</span>
+            <span className="whitespace-nowrap">THÁI PHIÊN QUIZ HUB</span>
           </Link>
 
           {player && (
             <nav className="hidden items-center gap-1 md:flex">
               <Link
                 to="/knowledge"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   isKnowledge
                     ? 'bg-accent-light text-accent'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <BookOpen className="h-3.5 w-3.5" />
-                Tổng hợp kiến thức
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                Kiến thức
               </Link>
               <Link
                 to="/leaderboard"
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                   isLeaderboard
                     ? 'bg-accent-light text-accent'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <Trophy className="h-3.5 w-3.5" />
+                <Trophy className="h-3.5 w-3.5 shrink-0" />
                 Bảng xếp hạng
+              </Link>
+              <Link
+                to="/feedback"
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                  isFeedback
+                    ? 'bg-accent-light text-accent'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
+                Đóng góp ý kiến
               </Link>
             </nav>
           )}

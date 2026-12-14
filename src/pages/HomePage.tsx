@@ -1,4 +1,13 @@
-import { BookMarked, BookOpen, ChevronRight, Globe2, Play, RotateCcw, Trophy } from 'lucide-react';
+import {
+  BookMarked,
+  BookOpen,
+  ChevronRight,
+  Globe2,
+  MessageSquarePlus,
+  Play,
+  RotateCcw,
+  Trophy,
+} from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -100,38 +109,43 @@ export function HomePage() {
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:py-10">
         <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
-          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-accent">
-                Trường THPT Thái Phiên
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-accent">
+              Trường THPT Thái Phiên
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              THÁI PHIÊN QUIZ HUB
+            </h1>
+            {player && (
+              <p className="mt-1.5 text-sm text-slate-600">
+                Xin chào <strong className="text-slate-900">{player.displayName}</strong> · Chọn
+                môn học bên dưới để bắt đầu ôn tập tương tác từng câu.
               </p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-                THÁI PHIÊN QUIZ HUB
-              </h1>
-              {player && (
-                <p className="mt-1.5 text-sm text-slate-600">
-                  Xin chào <strong className="text-slate-900">{player.displayName}</strong> · Chọn
-                  môn học bên dưới để bắt đầu ôn tập tương tác từng câu.
-                </p>
-              )}
-            </div>
+            )}
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Link
-                to="/knowledge"
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
-              >
-                <BookMarked className="h-4 w-4" />
-                TỔNG HỢP KIẾN THỨC
-              </Link>
-              <Link
-                to="/leaderboard"
-                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Trophy className="h-4 w-4 text-accent" />
-                BẢNG XẾP HẠNG
-              </Link>
-            </div>
+          <div className="mt-5 flex flex-wrap items-center gap-2.5">
+            <Link
+              to="/knowledge"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover"
+            >
+              <BookMarked className="h-4 w-4" />
+              TỔNG HỢP KIẾN THỨC
+            </Link>
+            <Link
+              to="/leaderboard"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <Trophy className="h-4 w-4 text-accent" />
+              BẢNG XẾP HẠNG
+            </Link>
+            <Link
+              to="/feedback"
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <MessageSquarePlus className="h-4 w-4 text-accent" />
+              Đóng góp ý kiến
+            </Link>
           </div>
         </section>
 

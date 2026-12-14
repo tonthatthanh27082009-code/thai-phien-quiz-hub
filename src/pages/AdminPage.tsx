@@ -6,6 +6,7 @@ import {
   Download,
   Lock,
   LogOut,
+  MessageSquareText,
   Pencil,
   Plus,
   Search,
@@ -26,6 +27,7 @@ import {
   QUESTION_TYPE_LABELS,
   SOURCE_LABELS,
   SUBJECT_MAP,
+  type AdminFeedbackStats,
   type AdminLeaderboardPlayerSummary,
   type DifficultyLevel,
   type LeaderboardEntry,
@@ -40,6 +42,7 @@ import {
   type SubjectId,
   type TfAnswer,
 } from '@shared/types';
+import { AdminFeedbackSection } from '../components/AdminFeedbackSection';
 import { AdminKnowledgeSection } from '../components/AdminKnowledgeSection';
 import { ImportQuestionsModal } from '../components/ImportQuestionsModal';
 import { QuestionFormModal } from '../components/QuestionFormModal';
@@ -60,9 +63,10 @@ export function AdminPage() {
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'bank' | 'knowledge' | 'leaderboard' | 'settings'>(
-    'bank',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'bank' | 'knowledge' | 'leaderboard' | 'feedback' | 'settings'
+  >('bank');
+  const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [stats, setStats] = useState<BankStats | null>(null);
   const [usage, setUsage] = useState<{ players: number; submittedAttempts: number }>({
@@ -188,13 +192,35 @@ export function AdminPage() {
     }
   }, []);
 
+  const loadFeedbackBadge = useCallback(async () => {
+    try {
+      const res = await api.getAdminFeedbackStats();
+      setNewFeedbackCount(res.stats.newCount);
+    } catch {
+      // Ignore badge load errors; tab handles auth errors directly
+    }
+  }, []);
+
+  const handleFeedbackStatsChange = useCallback((nextStats: AdminFeedbackStats) => {
+    setNewFeedbackCount(nextStats.newCount);
+  }, []);
+
+  const handleAdminUnauthorized = useCallback(() => {
+    setAuthenticated(false);
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated) return;
+    void loadFeedbackBadge();
+  }, [authenticated, loadFeedbackBadge]);
+
   useEffect(() => {
     if (!authenticated) return;
     if (activeTab === 'bank') {
       void loadQuestions();
     } else if (activeTab === 'leaderboard') {
       void loadLeaderboard();
-    } else {
+    } else if (activeTab === 'settings') {
       void loadSettings();
     }
   }, [activeTab, authenticated, loadLeaderboard, loadQuestions, loadSettings]);
@@ -483,6 +509,33 @@ export function AdminPage() {
               type="button"
               onClick={() => {
                 setNotice(null);
+                setErrorMsg(null);
+                setActiveTab('feedback');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
+                activeTab === 'feedback'
+                  ? 'bg-accent text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <MessageSquareText className="h-4 w-4" />
+              Đóng góp từ học sinh
+              {newFeedbackCount > 0 && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none font-bold ${
+                    activeTab === 'feedback'
+                      ? 'bg-white text-accent'
+                      : 'bg-accent text-white'
+                  }`}
+                >
+                  {newFeedbackCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
                 setActiveTab('settings');
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
@@ -521,6 +574,15 @@ export function AdminPage() {
 
         {activeTab === 'knowledge' && (
           <AdminKnowledgeSection onNotice={setNotice} onError={setErrorMsg} />
+        )}
+
+        {activeTab === 'feedback' && (
+          <AdminFeedbackSection
+            onNotice={setNotice}
+            onError={setErrorMsg}
+            onUnauthorized={handleAdminUnauthorized}
+            onStatsChange={handleFeedbackStatsChange}
+          />
         )}
 
         {activeTab === 'bank' && (

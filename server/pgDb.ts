@@ -5,12 +5,18 @@ import { Pool, type PoolClient } from 'pg';
 import {
   DEFAULT_SCORING_CONFIG,
   type ActiveAttemptResponse,
+  type AdminFeedbackListResponse,
+  type AdminFeedbackStats,
   type AdminKnowledgeLesson,
   type AdminLeaderboardPlayerSummary,
   type AnswerQuestionResponse,
   type AnswersMap,
   type AttemptSummary,
   type DifficultyLevel,
+  type FeedbackCategory,
+  type FeedbackItem,
+  type FeedbackStatus,
+  type FeedbackSubject,
   type KnowledgeChapter,
   type KnowledgeHubResponse,
   type KnowledgeImportance,
@@ -158,6 +164,20 @@ interface KnowledgeVersionRow {
   created_at: string;
 }
 
+interface FeedbackRow {
+  id: string;
+  player_id: string;
+  sender_name: string;
+  category: string;
+  subject: string;
+  title: string;
+  content: string;
+  drive_url: string | null;
+  status: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 function getPeriodStartIso(period: LeaderboardPeriod, nowMs = Date.now()): string | null {
@@ -249,6 +269,28 @@ function rowToKnowledgeVersion(row: KnowledgeVersionRow): KnowledgeLessonVersion
     changeNote: row.change_note,
     createdAt: row.created_at,
   };
+}
+
+function rowToFeedback(row: FeedbackRow): FeedbackItem {
+  return {
+    id: row.id,
+    playerId: row.player_id,
+    senderName: row.sender_name,
+    category: row.category as FeedbackCategory,
+    subject: row.subject as FeedbackSubject,
+    title: row.title,
+    content: row.content,
+    driveUrl: row.drive_url ?? null,
+    status: row.status as FeedbackStatus,
+    createdAt:
+      row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at),
+    updatedAt:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+  };
+}
+
+function escapeSqlLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
 export function buildPgPoolConfig(databaseUrl: string) {
@@ -472,6 +514,42 @@ export class PgQuizStore implements QuizStoreLike {
         updated_at TEXT NOT NULL,
         PRIMARY KEY (player_id, lesson_id)
       );
+
+      CREATE TABLE IF NOT EXISTS student_feedback (
+        id TEXT PRIMARY KEY,
+        player_id TEXT NOT NULL REFERENCES players(player_id),
+        sender_name TEXT NOT NULL,
+        category TEXT NOT NULL CHECK (
+          category IN (
+            'add_question',
+            'add_theory',
+            'report_error',
+            'share_material',
+            'ui_feature',
+            'other'
+          )
+        ),
+        subject TEXT NOT NULL CHECK (
+          subject IN ('lich-su-12', 'dia-ly-12', 'both', 'none')
+        ),
+        title TEXT NOT NULL CHECK (char_length(title) BETWEEN 5 AND 150),
+        content TEXT NOT NULL CHECK (char_length(content) BETWEEN 10 AND 3000),
+        drive_url TEXT CHECK (drive_url IS NULL OR char_length(drive_url) <= 500),
+        status TEXT NOT NULL DEFAULT 'new' CHECK (
+          status IN ('new', 'reviewing', 'accepted', 'resolved', 'rejected')
+        ),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_created_at
+        ON student_feedback (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_status_created
+        ON student_feedback (status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_subject_category
+        ON student_feedback (subject, category, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_player_created
+        ON student_feedback (player_id, created_at DESC);
     `);
     } finally {
       if (migrationPool) {
@@ -2417,5 +2495,153 @@ export class PgQuizStore implements QuizStoreLike {
       const res = await client.query('DELETE FROM knowledge_lessons WHERE id = $1', [id]);
       return (res.rowCount ?? 0) > 0;
     });
+  }
+
+  // ==================== STUDENT FEEDBACK ====================
+  async countRecentFeedbackByPlayer(playerId: string, sinceIso: string): Promise<number> {
+    const res = await this.pool.query<{ total: string }>(
+      `SELECT COUNT(*) AS total
+       FROM student_feedback
+       WHERE player_id = $1 AND created_at >= $2::timestamptz`,
+      [playerId, sinceIso],
+    );
+    return Number(res.rows[0]?.total ?? 0);
+  }
+
+  async createFeedback(input: {
+    playerId: string;
+    senderName: string;
+    category: FeedbackCategory;
+    subject: FeedbackSubject;
+    title: string;
+    content: string;
+    driveUrl: string | null;
+  }): Promise<FeedbackItem> {
+    const id = crypto.randomUUID();
+    const res = await this.pool.query<FeedbackRow>(
+      `INSERT INTO student_feedback (
+        id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'new', NOW(), NOW())
+      RETURNING *`,
+      [
+        id,
+        input.playerId,
+        input.senderName,
+        input.category,
+        input.subject,
+        input.title,
+        input.content,
+        input.driveUrl,
+      ],
+    );
+    return rowToFeedback(res.rows[0]);
+  }
+
+  async getFeedbackStats(): Promise<AdminFeedbackStats> {
+    const res = await this.pool.query<{
+      total: string;
+      new_count: string;
+      reviewing_count: string;
+      accepted_count: string;
+      resolved_count: string;
+      rejected_count: string;
+    }>(
+      `SELECT
+        COUNT(*) AS total,
+        COUNT(*) FILTER (WHERE status = 'new') AS new_count,
+        COUNT(*) FILTER (WHERE status = 'reviewing') AS reviewing_count,
+        COUNT(*) FILTER (WHERE status = 'accepted') AS accepted_count,
+        COUNT(*) FILTER (WHERE status = 'resolved') AS resolved_count,
+        COUNT(*) FILTER (WHERE status = 'rejected') AS rejected_count
+       FROM student_feedback`,
+    );
+    const row = res.rows[0];
+    return {
+      total: Number(row?.total ?? 0),
+      newCount: Number(row?.new_count ?? 0),
+      reviewingCount: Number(row?.reviewing_count ?? 0),
+      acceptedCount: Number(row?.accepted_count ?? 0),
+      resolvedCount: Number(row?.resolved_count ?? 0),
+      rejectedCount: Number(row?.rejected_count ?? 0),
+    };
+  }
+
+  async listAdminFeedback(
+    filter: {
+      subject?: FeedbackSubject | 'all';
+      category?: FeedbackCategory | 'all';
+      status?: FeedbackStatus | 'all';
+      search?: string;
+      limit?: number;
+    } = {},
+  ): Promise<AdminFeedbackListResponse> {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filter.subject && filter.subject !== 'all') {
+      params.push(filter.subject);
+      clauses.push(`subject = $${params.length}`);
+    }
+    if (filter.category && filter.category !== 'all') {
+      params.push(filter.category);
+      clauses.push(`category = $${params.length}`);
+    }
+    if (filter.status && filter.status !== 'all') {
+      params.push(filter.status);
+      clauses.push(`status = $${params.length}`);
+    }
+    if (filter.search && filter.search.trim()) {
+      const pattern = `%${escapeSqlLikePattern(filter.search.trim())}%`;
+      params.push(pattern);
+      const p = `$${params.length}`;
+      clauses.push(`(sender_name ILIKE ${p} ESCAPE '\\' OR title ILIKE ${p} ESCAPE '\\')`);
+    }
+
+    const limit = Math.min(Math.max(filter.limit ?? 300, 1), 1000);
+    params.push(limit);
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
+    const [rowsRes, stats] = await Promise.all([
+      this.pool.query<FeedbackRow>(
+        `SELECT id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+         FROM student_feedback
+         ${whereSql}
+         ORDER BY created_at DESC
+         LIMIT $${params.length}`,
+        params,
+      ),
+      this.getFeedbackStats(),
+    ]);
+
+    return {
+      items: rowsRes.rows.map(rowToFeedback),
+      stats,
+    };
+  }
+
+  async getFeedbackById(id: string): Promise<FeedbackItem | null> {
+    const res = await this.pool.query<FeedbackRow>(
+      `SELECT id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+       FROM student_feedback
+       WHERE id = $1`,
+      [id],
+    );
+    return res.rows[0] ? rowToFeedback(res.rows[0]) : null;
+  }
+
+  async updateFeedbackStatus(id: string, status: FeedbackStatus): Promise<FeedbackItem | null> {
+    const res = await this.pool.query<FeedbackRow>(
+      `UPDATE student_feedback
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at`,
+      [status, id],
+    );
+    return res.rows[0] ? rowToFeedback(res.rows[0]) : null;
+  }
+
+  async deleteFeedback(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM student_feedback WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
   }
 }

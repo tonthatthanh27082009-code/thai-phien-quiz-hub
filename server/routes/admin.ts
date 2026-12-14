@@ -18,6 +18,9 @@ import { createRateLimiter } from '../rateLimit.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 import type {
   DifficultyLevel,
+  FeedbackCategory,
+  FeedbackStatus,
+  FeedbackSubject,
   LessonId,
   QuestionSource,
   QuestionType,
@@ -28,6 +31,10 @@ import {
   adminLoginSchema,
   adminSettingsUpdateSchema,
   buildNormalizedQuestion,
+  FEEDBACK_CATEGORY_VALUES,
+  FEEDBACK_STATUS_VALUES,
+  FEEDBACK_SUBJECT_VALUES,
+  feedbackStatusUpdateSchema,
   knowledgeChapterSchema,
   knowledgeLessonPayloadSchema,
   knowledgeReorderSchema,
@@ -474,6 +481,73 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       return;
     }
     res.json({ ok: true });
+  });
+
+  // ==================== ADMIN STUDENT FEEDBACK ====================
+  router.get('/feedback/stats', async (_req, res) => {
+    const stats = await store.getFeedbackStats();
+    res.json({ stats });
+  });
+
+  router.get('/feedback', async (req, res) => {
+    const rawSubject = String(req.query.subject ?? 'all');
+    const subject: FeedbackSubject | 'all' = (FEEDBACK_SUBJECT_VALUES as readonly string[]).includes(
+      rawSubject,
+    )
+      ? (rawSubject as FeedbackSubject)
+      : 'all';
+
+    const rawCategory = String(req.query.category ?? 'all');
+    const category: FeedbackCategory | 'all' = (
+      FEEDBACK_CATEGORY_VALUES as readonly string[]
+    ).includes(rawCategory)
+      ? (rawCategory as FeedbackCategory)
+      : 'all';
+
+    const rawStatus = String(req.query.status ?? 'all');
+    const status: FeedbackStatus | 'all' = (FEEDBACK_STATUS_VALUES as readonly string[]).includes(
+      rawStatus,
+    )
+      ? (rawStatus as FeedbackStatus)
+      : 'all';
+
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+    const data = await store.listAdminFeedback({ subject, category, status, search });
+    res.json(data);
+  });
+
+  router.get('/feedback/:id', async (req, res) => {
+    const item = await store.getFeedbackById(req.params.id);
+    if (!item) {
+      res.status(404).json({ error: 'Không tìm thấy đóng góp yêu cầu.' });
+      return;
+    }
+    res.json({ item });
+  });
+
+  router.patch('/feedback/:id/status', async (req, res) => {
+    const parsed = feedbackStatusUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Trạng thái không hợp lệ.' });
+      return;
+    }
+    const updated = await store.updateFeedbackStatus(req.params.id, parsed.data.status);
+    if (!updated) {
+      res.status(404).json({ error: 'Không tìm thấy đóng góp cần cập nhật.' });
+      return;
+    }
+    const stats = await store.getFeedbackStats();
+    res.json({ item: updated, stats });
+  });
+
+  router.delete('/feedback/:id', async (req, res) => {
+    const deleted = await store.deleteFeedback(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Không tìm thấy đóng góp cần xóa.' });
+      return;
+    }
+    const stats = await store.getFeedbackStats();
+    res.json({ ok: true, stats });
   });
 
   router.get('/settings', async (_req, res) => {

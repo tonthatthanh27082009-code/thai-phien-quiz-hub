@@ -1,11 +1,18 @@
 import type {
   ActiveAttemptResponse,
+  AdminFeedbackListResponse,
+  AdminFeedbackStats,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
   AnswerQuestionResponse,
   AnswersMap,
   AttemptSummary,
   DifficultyLevel,
+  FeedbackCategory,
+  FeedbackItem,
+  FeedbackStatus,
+  FeedbackSubject,
+  FeedbackSubmitResponse,
   ImportPreviewRow,
   KnowledgeChapter,
   KnowledgeHubResponse,
@@ -448,4 +455,54 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  // Student Feedback
+  submitFeedback: (payload: {
+    category: FeedbackCategory;
+    subject: FeedbackSubject;
+    title: string;
+    content: string;
+    driveUrl?: string | null;
+  }) =>
+    requestJson<FeedbackSubmitResponse>('/api/feedback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Admin Student Feedback Management
+  getAdminFeedbackStats: () =>
+    requestJson<{ stats: AdminFeedbackStats }>('/api/admin/feedback/stats'),
+
+  getAdminFeedback: (params: {
+    subject?: FeedbackSubject | 'all';
+    category?: FeedbackCategory | 'all';
+    status?: FeedbackStatus | 'all';
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.subject && params.subject !== 'all') qs.set('subject', params.subject);
+    if (params.category && params.category !== 'all') qs.set('category', params.category);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<AdminFeedbackListResponse>(`/api/admin/feedback${suffix}`);
+  },
+
+  getAdminFeedbackDetail: (id: string) =>
+    requestJson<{ item: FeedbackItem }>(`/api/admin/feedback/${encodeURIComponent(id)}`),
+
+  updateAdminFeedbackStatus: (id: string, status: FeedbackStatus) =>
+    requestJson<{ item: FeedbackItem; stats: AdminFeedbackStats }>(
+      `/api/admin/feedback/${encodeURIComponent(id)}/status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      },
+    ),
+
+  deleteAdminFeedback: (id: string) =>
+    requestJson<{ ok: true; stats: AdminFeedbackStats }>(
+      `/api/admin/feedback/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
 };

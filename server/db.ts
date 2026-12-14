@@ -5,6 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_SCORING_CONFIG,
   type ActiveAttemptResponse,
+  type AdminFeedbackListResponse,
+  type AdminFeedbackStats,
   type AdminKnowledgeLesson,
   type AdminLeaderboardPlayerSummary,
   type AnswerQuestionResponse,
@@ -12,6 +14,10 @@ import {
   type AttemptSummary,
   type ClientQuestion,
   type DifficultyLevel,
+  type FeedbackCategory,
+  type FeedbackItem,
+  type FeedbackStatus,
+  type FeedbackSubject,
   type KnowledgeChapter,
   type KnowledgeHubResponse,
   type KnowledgeImportance,
@@ -149,6 +155,20 @@ interface PlayerLessonProgressRow {
   lesson_id: string;
   is_completed: number;
   is_bookmarked: number;
+}
+
+interface FeedbackRow {
+  id: string;
+  player_id: string;
+  sender_name: string;
+  category: string;
+  subject: string;
+  title: string;
+  content: string;
+  drive_url: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface KnowledgeSeedPayload {
@@ -526,6 +546,43 @@ export class QuizStore {
         FOREIGN KEY (player_id) REFERENCES players(player_id),
         FOREIGN KEY (lesson_id) REFERENCES knowledge_lessons(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS student_feedback (
+        id TEXT PRIMARY KEY,
+        player_id TEXT NOT NULL,
+        sender_name TEXT NOT NULL,
+        category TEXT NOT NULL CHECK (
+          category IN (
+            'add_question',
+            'add_theory',
+            'report_error',
+            'share_material',
+            'ui_feature',
+            'other'
+          )
+        ),
+        subject TEXT NOT NULL CHECK (
+          subject IN ('lich-su-12', 'dia-ly-12', 'both', 'none')
+        ),
+        title TEXT NOT NULL CHECK (length(title) BETWEEN 5 AND 150),
+        content TEXT NOT NULL CHECK (length(content) BETWEEN 10 AND 3000),
+        drive_url TEXT CHECK (drive_url IS NULL OR length(drive_url) <= 500),
+        status TEXT NOT NULL DEFAULT 'new' CHECK (
+          status IN ('new', 'reviewing', 'accepted', 'resolved', 'rejected')
+        ),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (player_id) REFERENCES players(player_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_created_at
+        ON student_feedback (created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_status_created
+        ON student_feedback (status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_subject_category
+        ON student_feedback (subject, category, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_student_feedback_player_created
+        ON student_feedback (player_id, created_at DESC);
     `);
   }
 
@@ -2357,5 +2414,183 @@ export class QuizStore {
       const res = this.db.prepare('DELETE FROM knowledge_lessons WHERE id = ?').run(id);
       return Number(res.changes) > 0;
     });
+  }
+
+  // ==================== STUDENT FEEDBACK ====================
+  private rowToFeedback(row: FeedbackRow): FeedbackItem {
+    return {
+      id: row.id,
+      playerId: row.player_id,
+      senderName: row.sender_name,
+      category: row.category as FeedbackCategory,
+      subject: row.subject as FeedbackSubject,
+      title: row.title,
+      content: row.content,
+      driveUrl: row.drive_url ?? null,
+      status: row.status as FeedbackStatus,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  countRecentFeedbackByPlayer(playerId: string, sinceIso: string): number {
+    const row = this.db
+      .prepare(
+        'SELECT COUNT(*) AS total FROM student_feedback WHERE player_id = ? AND created_at >= ?',
+      )
+      .get(playerId, sinceIso) as { total: number } | undefined;
+    return Number(row?.total ?? 0);
+  }
+
+  createFeedback(input: {
+    playerId: string;
+    senderName: string;
+    category: FeedbackCategory;
+    subject: FeedbackSubject;
+    title: string;
+    content: string;
+    driveUrl: string | null;
+  }): FeedbackItem {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO student_feedback (
+          id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?)`,
+      )
+      .run(
+        id,
+        input.playerId,
+        input.senderName,
+        input.category,
+        input.subject,
+        input.title,
+        input.content,
+        input.driveUrl,
+        now,
+        now,
+      );
+    return {
+      id,
+      playerId: input.playerId,
+      senderName: input.senderName,
+      category: input.category,
+      subject: input.subject,
+      title: input.title,
+      content: input.content,
+      driveUrl: input.driveUrl,
+      status: 'new',
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  getFeedbackStats(): AdminFeedbackStats {
+    const row = this.db
+      .prepare(
+        `SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count,
+          SUM(CASE WHEN status = 'reviewing' THEN 1 ELSE 0 END) AS reviewing_count,
+          SUM(CASE WHEN status = 'accepted' THEN 1 ELSE 0 END) AS accepted_count,
+          SUM(CASE WHEN status = 'resolved' THEN 1 ELSE 0 END) AS resolved_count,
+          SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected_count
+         FROM student_feedback`,
+      )
+      .get() as
+      | {
+          total: number;
+          new_count: number | null;
+          reviewing_count: number | null;
+          accepted_count: number | null;
+          resolved_count: number | null;
+          rejected_count: number | null;
+        }
+      | undefined;
+    return {
+      total: Number(row?.total ?? 0),
+      newCount: Number(row?.new_count ?? 0),
+      reviewingCount: Number(row?.reviewing_count ?? 0),
+      acceptedCount: Number(row?.accepted_count ?? 0),
+      resolvedCount: Number(row?.resolved_count ?? 0),
+      rejectedCount: Number(row?.rejected_count ?? 0),
+    };
+  }
+
+  listAdminFeedback(
+    filter: {
+      subject?: FeedbackSubject | 'all';
+      category?: FeedbackCategory | 'all';
+      status?: FeedbackStatus | 'all';
+      search?: string;
+      limit?: number;
+    } = {},
+  ): AdminFeedbackListResponse {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (filter.subject && filter.subject !== 'all') {
+      clauses.push('subject = ?');
+      params.push(filter.subject);
+    }
+    if (filter.category && filter.category !== 'all') {
+      clauses.push('category = ?');
+      params.push(filter.category);
+    }
+    if (filter.status && filter.status !== 'all') {
+      clauses.push('status = ?');
+      params.push(filter.status);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filter.limit ?? 300, 1), 1000);
+    const rawRows = this.db
+      .prepare(
+        `SELECT id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+         FROM student_feedback
+         ${whereSql}
+         ORDER BY created_at DESC`,
+      )
+      .all(...params) as unknown as FeedbackRow[];
+
+    let items = rawRows.map((r) => this.rowToFeedback(r));
+    const q = filter.search?.trim().toLowerCase();
+    if (q) {
+      items = items.filter(
+        (item) =>
+          item.senderName.toLowerCase().includes(q) || item.title.toLowerCase().includes(q),
+      );
+    }
+
+    return {
+      items: items.slice(0, limit),
+      stats: this.getFeedbackStats(),
+    };
+  }
+
+  getFeedbackById(id: string): FeedbackItem | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, player_id, sender_name, category, subject, title, content, drive_url, status, created_at, updated_at
+         FROM student_feedback
+         WHERE id = ?`,
+      )
+      .get(id) as unknown as FeedbackRow | undefined;
+    return row ? this.rowToFeedback(row) : null;
+  }
+
+  updateFeedbackStatus(id: string, status: FeedbackStatus): FeedbackItem | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare('UPDATE student_feedback SET status = ?, updated_at = ? WHERE id = ?')
+      .run(status, now, id);
+    if (Number(res.changes) === 0) return null;
+    return this.getFeedbackById(id);
+  }
+
+  deleteFeedback(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM student_feedback WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
   }
 }
