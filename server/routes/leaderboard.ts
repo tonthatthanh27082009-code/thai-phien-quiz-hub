@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { readPlayerIdFromRequest } from '../auth.js';
-import type { LeaderboardPeriod, SubjectId } from '../../shared/types.js';
+import { parseSubjectFilter, type LeaderboardPeriod } from '../../shared/types.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 
 export function createLeaderboardRouter(store: QuizStoreLike, sessionSecret: string): Router {
@@ -11,8 +11,7 @@ export function createLeaderboardRouter(store: QuizStoreLike, sessionSecret: str
     const period: LeaderboardPeriod =
       rawPeriod === 'day' || rawPeriod === 'week' ? rawPeriod : 'all';
     const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(rawSubject);
 
     const currentPlayerId = readPlayerIdFromRequest(req, sessionSecret);
     const [entries, scoringConfig] = await Promise.all([

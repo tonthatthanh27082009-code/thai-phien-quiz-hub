@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 115" width="660" height="115" role="img" aria-label="6 ký hiệu tái chế nhựa 1-PET, 2-HDPE, 3-PVC, 4-LDPE, 5-PP, 6-PS">
+  <rect width="660" height="115" fill="#fefce8" rx="10" stroke="#fde68a"/>
+  <defs>
+    <g id="recycle-tri">
+      <path d="M40 12 L62 48" stroke="#1e293b" stroke-width="4.2" stroke-linecap="round"/>
+      <polygon points="64,51 54,46 63,39" fill="#1e293b"/>
+      <path d="M58 60 L22 60" stroke="#1e293b" stroke-width="4.2" stroke-linecap="round"/>
+      <polygon points="18,60 28,54 28,66" fill="#1e293b"/>
+      <path d="M18 48 L36 18" stroke="#1e293b" stroke-width="4.2" stroke-linecap="round"/>
+      <polygon points="39,14 30,20 39,25" fill="#1e293b"/>
+    </g>
+  </defs>
+  <g font-family="system-ui, -apple-system, sans-serif" text-anchor="middle" fill="#0f172a">
+    <g transform="translate(15,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">1</text>
+      <text x="40" y="88" font-size="14" font-weight="800">PET</text>
+    </g>
+    <g transform="translate(123,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">2</text>
+      <text x="40" y="88" font-size="14" font-weight="800">HDPE</text>
+    </g>
+    <g transform="translate(231,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">3</text>
+      <text x="40" y="88" font-size="14" font-weight="800">PVC</text>
+    </g>
+    <g transform="translate(339,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">4</text>
+      <text x="40" y="88" font-size="14" font-weight="800">LDPE</text>
+    </g>
+    <g transform="translate(447,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">5</text>
+      <text x="40" y="88" font-size="14" font-weight="800">PP</text>
+    </g>
+    <g transform="translate(555,12)">
+      <use href="#recycle-tri"/>
+      <text x="40" y="47" font-size="19" font-weight="800">6</text>
+      <text x="40" y="88" font-size="14" font-weight="800">PS</text>
+    </g>
+  </g>
+</svg>

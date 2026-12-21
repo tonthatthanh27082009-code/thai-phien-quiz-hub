@@ -16,28 +16,33 @@ import {
 } from '../importExport.js';
 import { createRateLimiter } from '../rateLimit.js';
 import type { QuizStoreLike } from '../storeInterface.js';
-import type {
-  DifficultyLevel,
-  FeedbackCategory,
-  FeedbackStatus,
-  FeedbackSubject,
-  LessonId,
-  NotificationPriority,
-  NotificationStatus,
-  NotificationTarget,
-  QuestionSource,
-  QuestionType,
-  ReviewStatus,
-  SubjectId,
+import {
+  normalizeSubjectId,
+  parseSubjectFilter,
+  type AdminChemistryEssay,
+  type DifficultyLevel,
+  type EssayStatus,
+  type FeedbackCategory,
+  type FeedbackStatus,
+  type FeedbackSubject,
+  type LessonId,
+  type NotificationPriority,
+  type NotificationStatus,
+  type NotificationTarget,
+  type QuestionSource,
+  type QuestionType,
+  type ReviewStatus,
 } from '../../shared/types.js';
 import {
   adminLoginSchema,
   adminSettingsUpdateSchema,
   buildNormalizedQuestion,
+  essayPayloadSchema,
   FEEDBACK_CATEGORY_VALUES,
   FEEDBACK_STATUS_VALUES,
   FEEDBACK_SUBJECT_VALUES,
   feedbackStatusUpdateSchema,
+  isValidLessonForSubject,
   knowledgeChapterSchema,
   knowledgeLessonPayloadSchema,
   knowledgeReorderSchema,
@@ -98,9 +103,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   router.use(requireAdmin);
 
   router.get('/questions', async (req, res) => {
-    const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
     const filter: QuestionFilter = {
       subject,
       lesson: (req.query.lesson as LessonId | 'all') || 'all',
@@ -182,8 +185,9 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       res.status(400).json({ error: 'Vui lòng chọn file JSON, CSV hoặc Excel (.xlsx).' });
       return;
     }
-    const rawSubject = String(req.body?.defaultSubject ?? req.query.subject ?? 'lich-su-12');
-    const defaultSubject: SubjectId = rawSubject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+    const defaultSubject = normalizeSubjectId(
+      String(req.body?.defaultSubject ?? req.query.subject ?? 'lich-su-12'),
+    );
     try {
       const existingIds = await store.getAllActiveQuestionIds();
       const rows = await parseImportFile(
@@ -212,8 +216,9 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       res.status(400).json({ error: 'Vui lòng chọn file JSON, CSV hoặc Excel (.xlsx).' });
       return;
     }
-    const rawSubject = String(req.body?.defaultSubject ?? req.query.subject ?? 'lich-su-12');
-    const defaultSubject: SubjectId = rawSubject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+    const defaultSubject = normalizeSubjectId(
+      String(req.body?.defaultSubject ?? req.query.subject ?? 'lich-su-12'),
+    );
     try {
       const existingIds = await store.getAllActiveQuestionIds();
       const rows = await parseImportFile(
@@ -246,9 +251,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
 
   router.get('/questions/export', async (req, res) => {
     const format = String(req.query.format ?? 'json').toLowerCase();
-    const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
     const reviewStatus = (req.query.reviewStatus as ReviewStatus | 'all') || 'all';
     const questions = await store.listQuestions({ subject, reviewStatus });
     const stamp = new Date().toISOString().slice(0, 10);
@@ -278,9 +281,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
 
   // ==================== ADMIN LEADERBOARD MANAGEMENT ====================
   router.get('/leaderboard', async (req, res) => {
-    const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
     const search = typeof req.query.search === 'string' ? req.query.search : '';
     const [data, usage] = await Promise.all([
       store.getAdminLeaderboard({ subject, search }),
@@ -303,9 +304,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   });
 
   router.delete('/leaderboard/players/:playerId', async (req, res) => {
-    const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
     const deletedCount = await store.deletePlayerLeaderboardAttempts(req.params.playerId, subject);
     if (deletedCount === 0) {
       res.status(404).json({
@@ -324,9 +323,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
 
   // ==================== ADMIN KNOWLEDGE CMS ====================
   router.get('/knowledge', async (req, res) => {
-    const rawSubject = String(req.query.subject ?? 'all');
-    const subject: SubjectId | 'all' =
-      rawSubject === 'lich-su-12' || rawSubject === 'dia-ly-12' ? rawSubject : 'all';
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
     const [data, publishedCounts] = await Promise.all([
       store.listAdminKnowledge(subject),
       store.getPublishedKnowledgeCounts(),
@@ -644,6 +641,99 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     }
     const stats = await store.getAdminNotificationStats();
     res.json({ ok: true, stats });
+  });
+
+  // ==================== ADMIN STEP-BY-STEP ESSAYS (CHEMISTRY 12) ====================
+  router.get('/essays', async (req, res) => {
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'hoa-hoc-12'));
+    const rawLesson = String(req.query.lesson ?? 'all');
+    const lesson: LessonId | 'all' = rawLesson === 'all' ? 'all' : (rawLesson as LessonId);
+    const rawStatus = String(req.query.status ?? 'all');
+    const status: EssayStatus | 'all' =
+      rawStatus === 'draft' || rawStatus === 'published' ? rawStatus : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+    const essays = await store.listAdminEssays({ subject, lesson, status, search });
+    res.json({
+      essays,
+      stats: {
+        total: essays.length,
+        published: essays.filter((e) => e.status === 'published').length,
+        draft: essays.filter((e) => e.status === 'draft').length,
+      },
+    });
+  });
+
+  router.post('/essays', async (req, res) => {
+    const parsed = essayPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dữ liệu bài tự luận không hợp lệ.',
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    if (!isValidLessonForSubject(parsed.data.subject, parsed.data.lesson)) {
+      res.status(400).json({ error: 'Bài học không khớp môn học đã chọn.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const id = parsed.data.id ?? `HH12-TL-${Date.now().toString(36).toUpperCase()}`;
+    const existing = await store.getAdminEssayById(id);
+    if (existing) {
+      res.status(409).json({ error: `ID bài tự luận "${id}" đã tồn tại.` });
+      return;
+    }
+    const essay: AdminChemistryEssay = {
+      ...parsed.data,
+      id,
+      lesson: parsed.data.lesson as LessonId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const saved = await store.upsertAdminEssay(essay);
+    res.status(201).json({ essay: saved });
+  });
+
+  router.put('/essays/:id', async (req, res) => {
+    const existing = await store.getAdminEssayById(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần cập nhật.' });
+      return;
+    }
+    const parsed = essayPayloadSchema.safeParse({
+      ...req.body,
+      id: req.params.id,
+      subject: req.body?.subject ?? existing.subject,
+    });
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dữ liệu cập nhật bài tự luận không hợp lệ.',
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    if (!isValidLessonForSubject(parsed.data.subject, parsed.data.lesson)) {
+      res.status(400).json({ error: 'Bài học không khớp môn học đã chọn.' });
+      return;
+    }
+    const updated: AdminChemistryEssay = {
+      ...parsed.data,
+      id: req.params.id,
+      lesson: parsed.data.lesson as LessonId,
+      createdAt: existing.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+    const saved = await store.upsertAdminEssay(updated);
+    res.json({ essay: saved });
+  });
+
+  router.delete('/essays/:id', async (req, res) => {
+    const deleted = await store.deleteAdminEssay(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần xóa.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   router.get('/settings', async (_req, res) => {

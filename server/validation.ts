@@ -3,6 +3,9 @@ import {
   FEEDBACK_LIMITS,
   NOTIFICATION_LIMITS,
   validateGoogleDriveUrl,
+  type ChemistryLessonId,
+  type EssayStatus,
+  type EssayStep,
   type FeedbackCategory,
   type FeedbackStatus,
   type FeedbackSubject,
@@ -13,12 +16,14 @@ import {
   type NotificationStatus,
   type NotificationTarget,
   type Question,
+  type QuestionMediaItem,
+  type ShortAnswerConfig,
   type StatementKey,
   type SubjectId,
   type TfAnswer,
 } from '../shared/types.js';
 
-export const SUBJECT_IDS: [SubjectId, ...SubjectId[]] = ['lich-su-12', 'dia-ly-12'];
+export const SUBJECT_IDS: [SubjectId, ...SubjectId[]] = ['lich-su-12', 'dia-ly-12', 'hoa-hoc-12'];
 
 export const HISTORY_LESSON_IDS: HistoryLessonId[] = [
   'bai-4',
@@ -44,9 +49,30 @@ export const GEOGRAPHY_STATIC_LESSON_IDS = [
   'dia-khac',
 ] as const;
 
+export const CHEMISTRY_STATIC_LESSON_IDS: ChemistryLessonId[] = [
+  'hoa-bai-1',
+  'hoa-bai-2',
+  'hoa-bai-4',
+  'hoa-bai-5',
+  'hoa-bai-6',
+  'hoa-bai-8',
+  'hoa-bai-9',
+  'hoa-bai-10',
+  'hoa-bai-12',
+  'hoa-bai-13',
+  'hoa-bai-15',
+  'hoa-bai-16',
+];
+
 export function isValidLessonForSubject(subject: SubjectId, lesson: string): lesson is LessonId {
   if (subject === 'lich-su-12') {
     return HISTORY_LESSON_IDS.includes(lesson as HistoryLessonId);
+  }
+  if (subject === 'hoa-hoc-12') {
+    return (
+      (CHEMISTRY_STATIC_LESSON_IDS as readonly string[]).includes(lesson) ||
+      /^hoa-bai-\d{1,2}$/.test(lesson)
+    );
   }
   return (
     (GEOGRAPHY_STATIC_LESSON_IDS as readonly string[]).includes(lesson) ||
@@ -77,7 +103,7 @@ export const createAttemptSchema = z
     subject: z.enum(SUBJECT_IDS).default('lich-su-12'),
     questionCount: z.number().int().min(1).max(200),
     lesson: z.string().trim().min(1).optional().nullable(),
-    questionType: z.enum(['all', 'mcq', 'true_false']).optional().default('all'),
+    questionType: z.enum(['all', 'mcq', 'true_false', 'short_answer']).optional().default('all'),
     knowledgeLessonId: z.string().trim().min(1).max(120).optional().nullable(),
   })
   .superRefine((val, ctx) => {
@@ -175,6 +201,7 @@ export const FEEDBACK_CATEGORY_VALUES: [FeedbackCategory, ...FeedbackCategory[]]
 export const FEEDBACK_SUBJECT_VALUES: [FeedbackSubject, ...FeedbackSubject[]] = [
   'lich-su-12',
   'dia-ly-12',
+  'hoa-hoc-12',
   'both',
   'none',
 ];
@@ -260,6 +287,7 @@ export const NOTIFICATION_TARGET_VALUES: [NotificationTarget, ...NotificationTar
   'all',
   'lich-su-12',
   'dia-ly-12',
+  'hoa-hoc-12',
 ];
 
 export const NOTIFICATION_STATUS_VALUES: [NotificationStatus, ...NotificationStatus[]] = [
@@ -369,6 +397,54 @@ const tfAnswerSchema = z.object({
   d: z.boolean(),
 });
 
+const questionMediaItemSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .refine(
+      (u) => u.startsWith('/images/') || u.startsWith('https://'),
+      'Đường dẫn hình ảnh phải bắt đầu bằng /images/ hoặc https://.',
+    ),
+  alt: z.string().trim().min(1).max(250),
+  caption: z.string().trim().max(300).optional(),
+});
+
+const shortAnswerConfigSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('calculation'),
+    unit: z.string().trim().max(60).optional(),
+    roundingNote: z.string().trim().max(200).optional(),
+    tolerance: z.number().min(0).max(1000).default(0.01),
+    expectedNumber: z.number().finite(),
+    displayAnswer: z.string().trim().min(1).max(120),
+  }),
+  z.object({
+    mode: z.literal('select_count'),
+    promptLabel: z.string().trim().max(200).optional(),
+    resultFormat: z.enum(['count', 'sequence']).optional().default('count'),
+    items: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(40),
+          label: z.string().trim().min(1).max(400),
+          isCorrect: z.boolean(),
+          explanation: z.string().trim().min(2).max(800),
+        }),
+      )
+      .min(2, 'Câu đếm & nhận diện cần ít nhất 2 mục lựa chọn.')
+      .max(15),
+  }),
+  z.object({
+    mode: z.literal('text'),
+    placeholder: z.string().trim().max(200).optional(),
+    acceptableAnswers: z.array(z.string().trim().min(1).max(200)).min(1),
+    displayAnswer: z.string().trim().min(1).max(200),
+    caseSensitive: z.boolean().optional().default(false),
+  }),
+]);
+
 export const questionPayloadSchema = z
   .object({
     id: z
@@ -380,7 +456,7 @@ export const questionPayloadSchema = z
       .optional(),
     subject: z.enum(SUBJECT_IDS).default('lich-su-12'),
     lesson: z.string().trim().min(2, 'Vui lòng chọn bài học / chủ đề.'),
-    questionType: z.enum(['mcq', 'true_false']),
+    questionType: z.enum(['mcq', 'true_false', 'short_answer']),
     questionText: z.string().trim().min(5, 'Nội dung câu hỏi quá ngắn.'),
     passage: z
       .string()
@@ -390,6 +466,8 @@ export const questionPayloadSchema = z
       .transform((v) => (v && v.length > 0 ? v : null)),
     options: mcqOptionsSchema.nullable().optional(),
     statements: tfStatementsSchema.nullable().optional(),
+    shortAnswerConfig: shortAnswerConfigSchema.nullable().optional(),
+    media: z.array(questionMediaItemSchema).nullable().optional(),
     correctAnswer: z.unknown(),
     explanation: z.string().trim().min(3, 'Vui lòng nhập giải thích đáp án.'),
     difficulty: z.enum(['nhan_biet', 'thong_hieu', 'van_dung']),
@@ -434,7 +512,7 @@ export const questionPayloadSchema = z
           path: ['correctAnswer'],
         });
       }
-    } else {
+    } else if (val.questionType === 'true_false') {
       if (!val.statements) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -448,6 +526,14 @@ export const questionPayloadSchema = z
           code: z.ZodIssueCode.custom,
           message: 'Đáp án câu Đúng/Sai phải chỉ rõ true/false cho cả 4 ý a, b, c, d.',
           path: ['correctAnswer'],
+        });
+      }
+    } else {
+      if (!val.shortAnswerConfig) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Câu trả lời ngắn phải có cấu hình shortAnswerConfig (tính toán / đếm & nhận diện / kiến thức).',
+          path: ['shortAnswerConfig'],
         });
       }
     }
@@ -520,6 +606,8 @@ export function buildNormalizedQuestion(
       passage: input.passage ?? null,
       options: input.options!,
       statements: null,
+      shortAnswerConfig: null,
+      media: input.media && input.media.length > 0 ? (input.media as QuestionMediaItem[]) : null,
       correctAnswer: (input.correctAnswer as string).trim().toUpperCase() as McqOptionKey,
       explanation: input.explanation,
       difficulty: input.difficulty,
@@ -531,16 +619,46 @@ export function buildNormalizedQuestion(
       updatedAt: timestamps.updatedAt,
     };
   }
+  if (input.questionType === 'true_false') {
+    return {
+      id,
+      subject: input.subject,
+      lesson: input.lesson as LessonId,
+      questionType: 'true_false',
+      questionText: input.questionText,
+      passage: input.passage ?? null,
+      options: null,
+      statements: input.statements!,
+      shortAnswerConfig: null,
+      media: input.media && input.media.length > 0 ? (input.media as QuestionMediaItem[]) : null,
+      correctAnswer: input.correctAnswer as TfAnswer,
+      explanation: input.explanation,
+      difficulty: input.difficulty,
+      source: input.source,
+      sourceRef: input.sourceRef,
+      reviewStatus: input.reviewStatus,
+      reviewNote: input.reviewNote ?? null,
+      createdAt: timestamps.createdAt,
+      updatedAt: timestamps.updatedAt,
+    };
+  }
+  const cfg = input.shortAnswerConfig!;
+  const derivedCorrect =
+    cfg.mode === 'select_count'
+      ? cfg.items.filter((it) => it.isCorrect).map((it) => it.id)
+      : cfg.displayAnswer;
   return {
     id,
     subject: input.subject,
     lesson: input.lesson as LessonId,
-    questionType: 'true_false',
+    questionType: 'short_answer',
     questionText: input.questionText,
     passage: input.passage ?? null,
     options: null,
-    statements: input.statements!,
-    correctAnswer: input.correctAnswer as TfAnswer,
+    statements: null,
+    shortAnswerConfig: cfg,
+    media: input.media && input.media.length > 0 ? (input.media as QuestionMediaItem[]) : null,
+    correctAnswer: derivedCorrect,
     explanation: input.explanation,
     difficulty: input.difficulty,
     source: input.source,
@@ -551,3 +669,89 @@ export function buildNormalizedQuestion(
     updatedAt: timestamps.updatedAt,
   };
 }
+
+const essayStepSchema = z.discriminatedUnion('type', [
+  z.object({
+    id: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(2).max(200),
+    promptMd: z.string().trim().min(3).max(2000),
+    type: z.literal('number'),
+    unit: z.string().trim().max(60).optional(),
+    roundingNote: z.string().trim().max(200).optional(),
+    formulaHint: z.string().trim().min(2).max(1000),
+    expectedNumber: z.number().finite(),
+    tolerance: z.number().min(0).max(1000).default(0.01),
+    displayAnswer: z.string().trim().min(1).max(120),
+    explanationMd: z.string().trim().min(2).max(2000),
+  }),
+  z.object({
+    id: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(2).max(200),
+    promptMd: z.string().trim().min(3).max(2000),
+    type: z.literal('coefficients'),
+    equationSegments: z.array(z.string()).min(2),
+    conditionLabel: z.string().trim().max(120).optional(),
+    formulaHint: z.string().trim().min(2).max(1000),
+    expectedCoefficients: z.array(z.number().int().min(1).max(100)).min(1),
+    alternateCoefficients: z.array(z.array(z.number().int().min(1).max(100))).optional(),
+    displayAnswer: z.string().trim().min(1).max(300),
+    explanationMd: z.string().trim().min(2).max(2000),
+  }),
+  z.object({
+    id: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(2).max(200),
+    promptMd: z.string().trim().min(3).max(2000),
+    type: z.literal('text'),
+    placeholder: z.string().trim().max(200).optional(),
+    formulaHint: z.string().trim().min(2).max(1000),
+    acceptableAnswers: z.array(z.string().trim().min(1).max(300)).min(1),
+    displayAnswer: z.string().trim().min(1).max(300),
+    explanationMd: z.string().trim().min(2).max(2000),
+  }),
+  z.object({
+    id: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(2).max(200),
+    promptMd: z.string().trim().min(3).max(2000),
+    type: z.literal('multi_select'),
+    formulaHint: z.string().trim().min(2).max(1000),
+    options: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(40),
+          label: z.string().trim().min(1).max(500),
+          isCorrect: z.boolean(),
+          explanation: z.string().trim().min(2).max(800),
+        }),
+      )
+      .min(2)
+      .max(10),
+    displayAnswer: z.string().trim().min(1).max(300),
+    explanationMd: z.string().trim().min(2).max(2000),
+  }),
+]);
+
+export const essayPayloadSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .min(2)
+    .max(80)
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .optional(),
+  subject: z.enum(SUBJECT_IDS).default('hoa-hoc-12'),
+  lesson: z.string().trim().min(2),
+  examRef: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(3).max(220),
+  problemMd: z.string().trim().min(10).max(5000),
+  media: z.array(questionMediaItemSchema).optional().default([]),
+  steps: z.array(essayStepSchema).min(1).max(10),
+  fullSolutionMd: z.string().trim().min(10).max(10000),
+  difficulty: z.enum(['nhan_biet', 'thong_hieu', 'van_dung']).default('thong_hieu'),
+  sortOrder: z.number().int().min(0).max(9999).optional().default(0),
+  status: z.enum(['draft', 'published'] as [EssayStatus, ...EssayStatus[]]).default('published'),
+});
+
+export const essayCheckStepBodySchema = z.object({
+  stepId: z.string().trim().min(1).max(40),
+  answer: z.unknown(),
+});

@@ -8,6 +8,7 @@ import { QuizStore } from './db.js';
 import { PgQuizStore } from './pgDb.js';
 import { createAdminRouter } from './routes/admin.js';
 import { createAttemptsRouter } from './routes/attempts.js';
+import { createEssaysRouter } from './routes/essays.js';
 import { createFeedbackRouter } from './routes/feedback.js';
 import { createKnowledgeRouter } from './routes/knowledge.js';
 import { createLeaderboardRouter } from './routes/leaderboard.js';
@@ -21,7 +22,10 @@ export interface AppConfig {
   dbPath?: string;
   seedPath?: string;
   geoSeedPath?: string;
+  chemSeedPath?: string;
   knowledgeSeedPath?: string;
+  chemKnowledgeSeedPath?: string;
+  chemEssaysSeedPath?: string;
   clientDistDir?: string;
   sessionSecret?: string;
   defaultAccessCode?: string;
@@ -40,9 +44,21 @@ export function createApp(config: AppConfig = {}): {
     rootDir,
     config.geoSeedPath ?? 'data/seed-geography-questions.json',
   );
+  const chemSeedPath = path.resolve(
+    rootDir,
+    config.chemSeedPath ?? 'data/seed-chemistry-questions.json',
+  );
   const knowledgeSeedPath = path.resolve(
     rootDir,
     config.knowledgeSeedPath ?? 'data/seed-knowledge.json',
+  );
+  const chemKnowledgeSeedPath = path.resolve(
+    rootDir,
+    config.chemKnowledgeSeedPath ?? 'data/seed-chemistry-knowledge.json',
+  );
+  const chemEssaysSeedPath = path.resolve(
+    rootDir,
+    config.chemEssaysSeedPath ?? 'data/seed-chemistry-essays.json',
   );
   const clientDistDir = path.resolve(rootDir, config.clientDistDir ?? 'dist/client');
 
@@ -63,7 +79,10 @@ export function createApp(config: AppConfig = {}): {
       directDatabaseUrl,
       seedPath,
       geoSeedPath,
+      chemSeedPath,
       knowledgeSeedPath,
+      chemKnowledgeSeedPath,
+      chemEssaysSeedPath,
       defaultAccessCode,
       defaultAdminPassword,
     });
@@ -73,7 +92,10 @@ export function createApp(config: AppConfig = {}): {
       dbPath,
       seedPath,
       geoSeedPath,
+      chemSeedPath,
       knowledgeSeedPath,
+      chemKnowledgeSeedPath,
+      chemEssaysSeedPath,
       defaultAccessCode,
       defaultAdminPassword,
     });
@@ -107,10 +129,11 @@ export function createApp(config: AppConfig = {}): {
   });
 
   app.get('/api/health', async (_req, res) => {
-    const [approvedQuestions, subjectCounts, knowledgeCounts] = await Promise.all([
+    const [approvedQuestions, subjectCounts, knowledgeCounts, essayCounts] = await Promise.all([
       store.getApprovedCount(),
       store.getSubjectCounts(),
       store.getPublishedKnowledgeCounts(),
+      store.getEssayCounts(),
     ]);
     res.json({
       ok: true,
@@ -118,11 +141,13 @@ export function createApp(config: AppConfig = {}): {
       approvedQuestions,
       subjectCounts,
       knowledgeCounts,
+      essayCounts,
     });
   });
 
   app.use('/api/session', createSessionRouter(store, sessionSecret));
   app.use('/api/attempts', createAttemptsRouter(store, sessionSecret));
+  app.use('/api/essays', createEssaysRouter(store, sessionSecret));
   app.use('/api/knowledge', createKnowledgeRouter(store, sessionSecret));
   app.use('/api/leaderboard', createLeaderboardRouter(store, sessionSecret));
   app.use('/api/feedback', createFeedbackRouter(store, sessionSecret));

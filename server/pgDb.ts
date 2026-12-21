@@ -5,7 +5,9 @@ import { Pool, type PoolClient } from 'pg';
 import {
   buildNotificationPreview,
   DEFAULT_SCORING_CONFIG,
+  normalizeSubjectId,
   type ActiveAttemptResponse,
+  type AdminChemistryEssay,
   type AdminFeedbackListResponse,
   type AdminFeedbackStats,
   type AdminKnowledgeLesson,
@@ -16,7 +18,13 @@ import {
   type AnswerQuestionResponse,
   type AnswersMap,
   type AttemptSummary,
+  type ChemistryEssayDetail,
+  type ChemistryEssaySummary,
   type DifficultyLevel,
+  type EssayStatus,
+  type EssayStep,
+  type EssayStepAnswer,
+  type EssayStepCheckResult,
   type FeedbackCategory,
   type FeedbackItem,
   type FeedbackStatus,
@@ -37,11 +45,13 @@ import {
   type NotificationTarget,
   type PlayerSession,
   type Question,
+  type QuestionMediaItem,
   type QuestionSource,
   type QuestionType,
   type QuestionTypeFilter,
   type ReviewStatus,
   type ScoringConfig,
+  type ShortAnswerConfig,
   type StudentNotificationItem,
   type StudentNotificationsResponse,
   type SubjectCounts,
@@ -50,6 +60,7 @@ import {
 } from '../shared/types.js';
 import { hashSecret } from './auth.js';
 import {
+  toClientEssayStep,
   toClientQuestion,
   type BankStats,
   type KnowledgeSeedPayload,
@@ -60,6 +71,7 @@ import {
   computeLiveProgress,
   gradeAttempt,
   isQuestionAnswered,
+  sanitizeAndGradeEssayStep,
   sanitizeAnswerForQuestion,
 } from './scoring.js';
 import type { QuizStoreLike } from './storeInterface.js';
@@ -73,6 +85,8 @@ interface QuestionRow {
   passage: string | null;
   options_json: string | null;
   statements_json: string | null;
+  short_answer_config_json: string | null;
+  media_json: string | null;
   correct_answer_json: string;
   explanation: string;
   difficulty: string;
@@ -83,6 +97,33 @@ interface QuestionRow {
   is_deleted: number;
   created_at: string;
   updated_at: string;
+}
+
+interface ChemistryEssayRow {
+  id: string;
+  subject: string;
+  lesson: string;
+  exam_ref: string;
+  title: string;
+  problem_md: string;
+  media_json: string;
+  steps_json: string;
+  full_solution_md: string;
+  difficulty: string;
+  sort_order: number;
+  status: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface PlayerEssayProgressRow {
+  essay_id: string;
+  step_answers_json: string;
+  step_results_json: string;
+  completed_steps: number;
+  total_steps: number;
+  is_completed: number;
+  revealed_solution: number;
 }
 
 interface AttemptRow {
@@ -226,13 +267,17 @@ function getPeriodStartIso(period: LeaderboardPeriod, nowMs = Date.now()): strin
 function rowToQuestion(row: QuestionRow): Question {
   return {
     id: row.id,
-    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    subject: normalizeSubjectId(row.subject),
     lesson: row.lesson as LessonId,
     questionType: row.question_type as QuestionType,
     questionText: row.question_text,
     passage: row.passage,
     options: row.options_json ? JSON.parse(row.options_json) : null,
     statements: row.statements_json ? JSON.parse(row.statements_json) : null,
+    shortAnswerConfig: row.short_answer_config_json
+      ? (JSON.parse(row.short_answer_config_json) as ShortAnswerConfig)
+      : null,
+    media: row.media_json ? (JSON.parse(row.media_json) as QuestionMediaItem[]) : null,
     correctAnswer: JSON.parse(row.correct_answer_json),
     explanation: row.explanation,
     difficulty: row.difficulty as DifficultyLevel,
@@ -250,7 +295,7 @@ function rowToAttemptSummary(row: AttemptRow): AttemptSummary {
     attemptId: row.attempt_id,
     playerId: row.player_id,
     displayName: row.display_name,
-    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    subject: normalizeSubjectId(row.subject),
     lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
     questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
     knowledgeLessonId: row.knowledge_lesson_id ?? null,
@@ -276,7 +321,7 @@ function rowToAttemptSummary(row: AttemptRow): AttemptSummary {
 function rowToKnowledgeChapter(row: KnowledgeChapterRow): KnowledgeChapter {
   return {
     id: row.id,
-    subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+    subject: normalizeSubjectId(row.subject),
     title: row.title,
     description: row.description,
     sortOrder: Number(row.sort_order),
@@ -383,7 +428,10 @@ export interface PgQuizStoreOptions {
   directDatabaseUrl?: string;
   seedPath: string;
   geoSeedPath?: string;
+  chemSeedPath?: string;
   knowledgeSeedPath?: string;
+  chemKnowledgeSeedPath?: string;
+  chemEssaysSeedPath?: string;
   defaultAccessCode: string;
   defaultAdminPassword: string;
 }
@@ -456,6 +504,8 @@ export class PgQuizStore implements QuizStoreLike {
         passage TEXT,
         options_json TEXT,
         statements_json TEXT,
+        short_answer_config_json TEXT,
+        media_json TEXT,
         correct_answer_json TEXT NOT NULL,
         explanation TEXT NOT NULL,
         difficulty TEXT NOT NULL,
@@ -467,6 +517,9 @@ export class PgQuizStore implements QuizStoreLike {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      ALTER TABLE questions ADD COLUMN IF NOT EXISTS short_answer_config_json TEXT;
+      ALTER TABLE questions ADD COLUMN IF NOT EXISTS media_json TEXT;
 
       CREATE INDEX IF NOT EXISTS idx_questions_active_status
         ON questions (is_deleted, review_status, lesson);
@@ -602,7 +655,7 @@ export class PgQuizStore implements QuizStoreLike {
           )
         ),
         subject TEXT NOT NULL CHECK (
-          subject IN ('lich-su-12', 'dia-ly-12', 'both', 'none')
+          subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'both', 'none')
         ),
         title TEXT NOT NULL CHECK (char_length(title) BETWEEN 5 AND 150),
         content TEXT NOT NULL CHECK (char_length(content) BETWEEN 10 AND 3000),
@@ -631,7 +684,7 @@ export class PgQuizStore implements QuizStoreLike {
           priority IN ('normal', 'important', 'urgent')
         ),
         target TEXT NOT NULL DEFAULT 'all' CHECK (
-          target IN ('all', 'lich-su-12', 'dia-ly-12')
+          target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12')
         ),
         status TEXT NOT NULL DEFAULT 'draft' CHECK (
           status IN ('draft', 'published')
@@ -652,7 +705,7 @@ export class PgQuizStore implements QuizStoreLike {
 
       CREATE TABLE IF NOT EXISTS player_subject_activity (
         player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
-        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12')),
+        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')),
         last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (player_id, subject)
       );
@@ -669,6 +722,108 @@ export class PgQuizStore implements QuizStoreLike {
         ON notification_reads (notification_id);
       CREATE INDEX IF NOT EXISTS idx_player_subject_activity_subject
         ON player_subject_activity (subject, player_id);
+
+      DO $$
+      DECLARE r RECORD;
+      BEGIN
+        FOR r IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'student_feedback'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%subject%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+        LOOP
+          EXECUTE format('ALTER TABLE student_feedback DROP CONSTRAINT %I', r.conname);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'student_feedback'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+        ) THEN
+          ALTER TABLE student_feedback
+            ADD CONSTRAINT student_feedback_subject_check
+            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'both', 'none'));
+        END IF;
+
+        FOR r IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'notifications'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%target%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+        LOOP
+          EXECUTE format('ALTER TABLE notifications DROP CONSTRAINT %I', r.conname);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'notifications'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+        ) THEN
+          ALTER TABLE notifications
+            ADD CONSTRAINT notifications_target_check
+            CHECK (target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'));
+        END IF;
+
+        FOR r IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'player_subject_activity'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%subject%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+        LOOP
+          EXECUTE format('ALTER TABLE player_subject_activity DROP CONSTRAINT %I', r.conname);
+        END LOOP;
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid = 'player_subject_activity'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+        ) THEN
+          ALTER TABLE player_subject_activity
+            ADD CONSTRAINT player_subject_activity_subject_check
+            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12'));
+        END IF;
+      END $$;
+
+      CREATE TABLE IF NOT EXISTS chemistry_essays (
+        id TEXT PRIMARY KEY,
+        subject TEXT NOT NULL DEFAULT 'hoa-hoc-12',
+        lesson TEXT NOT NULL,
+        exam_ref TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        problem_md TEXT NOT NULL,
+        media_json TEXT NOT NULL DEFAULT '[]',
+        steps_json TEXT NOT NULL,
+        full_solution_md TEXT NOT NULL,
+        difficulty TEXT NOT NULL DEFAULT 'thong_hieu',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft', 'published')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_chemistry_essays_subject_order
+        ON chemistry_essays (subject, status, sort_order ASC, id ASC);
+      CREATE INDEX IF NOT EXISTS idx_chemistry_essays_lesson
+        ON chemistry_essays (subject, lesson, sort_order ASC);
+
+      CREATE TABLE IF NOT EXISTS player_essay_progress (
+        player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+        essay_id TEXT NOT NULL REFERENCES chemistry_essays(id) ON DELETE CASCADE,
+        step_answers_json TEXT NOT NULL DEFAULT '{}',
+        step_results_json TEXT NOT NULL DEFAULT '{}',
+        completed_steps INTEGER NOT NULL DEFAULT 0,
+        total_steps INTEGER NOT NULL DEFAULT 0,
+        is_completed INTEGER NOT NULL DEFAULT 0,
+        revealed_solution INTEGER NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (player_id, essay_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_player_essay_progress_player
+        ON player_essay_progress (player_id, is_completed);
     `);
     } finally {
       if (migrationPool) {
@@ -718,6 +873,19 @@ export class PgQuizStore implements QuizStoreLike {
       }
     }
 
+    const chemSeedPath =
+      this.options.chemSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-chemistry-questions.json');
+    const chemCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM questions WHERE subject = 'hoa-hoc-12'",
+    );
+    if (Number(chemCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(chemSeedPath)) {
+      const chemSeedData = JSON.parse(fs.readFileSync(chemSeedPath, 'utf8')) as Question[];
+      if (chemSeedData.length > 0) {
+        await this.bulkUpsertQuestions(chemSeedData);
+      }
+    }
+
     const knowledgeSeedPath =
       this.options.knowledgeSeedPath ??
       path.resolve(path.dirname(this.options.seedPath), 'seed-knowledge.json');
@@ -729,6 +897,38 @@ export class PgQuizStore implements QuizStoreLike {
         fs.readFileSync(knowledgeSeedPath, 'utf8'),
       ) as KnowledgeSeedPayload;
       await this.seedKnowledgePayload(payload);
+    }
+
+    const chemKnowledgeSeedPath =
+      this.options.chemKnowledgeSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-chemistry-knowledge.json');
+    const chemLessonCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM knowledge_lessons WHERE subject = 'hoa-hoc-12'",
+    );
+    if (Number(chemLessonCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(chemKnowledgeSeedPath)) {
+      const chemKnowledgePayload = JSON.parse(
+        fs.readFileSync(chemKnowledgeSeedPath, 'utf8'),
+      ) as KnowledgeSeedPayload;
+      await this.seedKnowledgePayload(chemKnowledgePayload);
+    }
+
+    const chemEssaysSeedPath =
+      this.options.chemEssaysSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-chemistry-essays.json');
+    const essayCount = await this.pool.query<{ total: string }>(
+      'SELECT COUNT(*) as total FROM chemistry_essays',
+    );
+    if (Number(essayCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(chemEssaysSeedPath)) {
+      const essays = JSON.parse(
+        fs.readFileSync(chemEssaysSeedPath, 'utf8'),
+      ) as AdminChemistryEssay[];
+      if (essays.length > 0) {
+        await this.withTransaction(async (client) => {
+          for (const essay of essays) {
+            await this.upsertAdminEssayWithClient(client, essay);
+          }
+        });
+      }
     }
   }
 
@@ -851,10 +1051,11 @@ export class PgQuizStore implements QuizStoreLike {
     const map: Record<string, LessonQuestionCounts> = {};
     for (const r of res.rows) {
       const cnt = Number(r.total);
-      if (!map[r.lesson]) map[r.lesson] = { total: 0, mcq: 0, trueFalse: 0 };
+      if (!map[r.lesson]) map[r.lesson] = { total: 0, mcq: 0, trueFalse: 0, shortAnswer: 0 };
       map[r.lesson].total += cnt;
       if (r.question_type === 'mcq') map[r.lesson].mcq += cnt;
       else if (r.question_type === 'true_false') map[r.lesson].trueFalse += cnt;
+      else if (r.question_type === 'short_answer') map[r.lesson].shortAnswer += cnt;
     }
     return map;
   }
@@ -874,9 +1075,9 @@ export class PgQuizStore implements QuizStoreLike {
        WHERE is_deleted = 0 AND review_status = 'approved'
        GROUP BY subject`,
     );
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0 };
+    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
     for (const r of res.rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12') {
+      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
         counts[r.subject] = Number(r.total);
       }
     }
@@ -950,12 +1151,19 @@ export class PgQuizStore implements QuizStoreLike {
     const byLesson: BankStats['byLesson'] = {};
     for (const q of all) {
       if (!byLesson[q.lesson]) {
-        byLesson[q.lesson] = { approved: 0, mcq: 0, trueFalse: 0, needsReview: 0 };
+        byLesson[q.lesson] = {
+          approved: 0,
+          mcq: 0,
+          trueFalse: 0,
+          shortAnswer: 0,
+          needsReview: 0,
+        };
       }
       if (q.reviewStatus === 'approved') {
         byLesson[q.lesson].approved += 1;
         if (q.questionType === 'mcq') byLesson[q.lesson].mcq += 1;
-        else byLesson[q.lesson].trueFalse += 1;
+        else if (q.questionType === 'true_false') byLesson[q.lesson].trueFalse += 1;
+        else byLesson[q.lesson].shortAnswer += 1;
       } else {
         byLesson[q.lesson].needsReview += 1;
       }
@@ -967,6 +1175,7 @@ export class PgQuizStore implements QuizStoreLike {
       needsReviewTotal: needsReview.length,
       approvedMcq: approved.filter((q) => q.questionType === 'mcq').length,
       approvedTrueFalse: approved.filter((q) => q.questionType === 'true_false').length,
+      approvedShortAnswer: approved.filter((q) => q.questionType === 'short_answer').length,
       subjectCounts,
       byLesson,
       byDifficulty: {
@@ -986,6 +1195,10 @@ export class PgQuizStore implements QuizStoreLike {
     if (subject === 'lich-su-12') {
       const lessonNum = lesson.replace('bai-', '');
       prefix = `LS12-B${lessonNum}-`;
+    } else if (subject === 'hoa-hoc-12') {
+      const baiMatch = lesson.match(/^hoa-bai-(\d+)$/);
+      const code = baiMatch ? `B${baiMatch[1]}` : 'KH';
+      prefix = `HH12-${code}-`;
     } else {
       const slug = lesson
         .replace(/^dia-/, '')
@@ -1013,14 +1226,16 @@ export class PgQuizStore implements QuizStoreLike {
     await client.query(
       `INSERT INTO questions (
         id, subject, lesson, question_type, question_text, passage,
-        options_json, statements_json, correct_answer_json, explanation,
+        options_json, statements_json, short_answer_config_json, media_json,
+        correct_answer_json, explanation,
         difficulty, source, source_ref, review_status, review_note,
         is_deleted, created_at, updated_at
       ) VALUES (
         $1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10,
-        $11, $12, $13, $14, $15,
-        0, $16, $17
+        $11, $12,
+        $13, $14, $15, $16, $17,
+        0, $18, $19
       )
       ON CONFLICT (id) DO UPDATE SET
         subject = EXCLUDED.subject,
@@ -1030,6 +1245,8 @@ export class PgQuizStore implements QuizStoreLike {
         passage = EXCLUDED.passage,
         options_json = EXCLUDED.options_json,
         statements_json = EXCLUDED.statements_json,
+        short_answer_config_json = EXCLUDED.short_answer_config_json,
+        media_json = EXCLUDED.media_json,
         correct_answer_json = EXCLUDED.correct_answer_json,
         explanation = EXCLUDED.explanation,
         difficulty = EXCLUDED.difficulty,
@@ -1048,6 +1265,8 @@ export class PgQuizStore implements QuizStoreLike {
         question.passage,
         question.options ? JSON.stringify(question.options) : null,
         question.statements ? JSON.stringify(question.statements) : null,
+        question.shortAnswerConfig ? JSON.stringify(question.shortAnswerConfig) : null,
+        question.media && question.media.length > 0 ? JSON.stringify(question.media) : null,
         JSON.stringify(question.correctAnswer),
         question.explanation,
         question.difficulty,
@@ -1135,7 +1354,9 @@ export class PgQuizStore implements QuizStoreLike {
         throw new Error(
           subject === 'dia-ly-12'
             ? 'Ngân hàng câu hỏi Địa lí 12 hiện chưa có dữ liệu chính thức. Vui lòng thêm hoặc nhập câu hỏi trong trang Quản trị.'
-            : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
+            : subject === 'hoa-hoc-12'
+              ? 'Ngân hàng câu hỏi Hóa học 12 hiện chưa có dữ liệu phù hợp với bộ lọc đã chọn.'
+              : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
         );
       }
       if (pool.length < questionCount) {
@@ -1280,7 +1501,7 @@ export class PgQuizStore implements QuizStoreLike {
           attemptId: row.attempt_id,
           playerId: row.player_id,
           displayName: row.display_name,
-          subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+          subject: normalizeSubjectId(row.subject),
           lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
           questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
           knowledgeLessonId: row.knowledge_lesson_id ?? null,
@@ -1548,7 +1769,7 @@ export class PgQuizStore implements QuizStoreLike {
           attemptId: row.attempt_id,
           playerId: row.player_id,
           displayName: row.display_name,
-          subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+          subject: normalizeSubjectId(row.subject),
           lessonFilter: (row.lesson_filter as LessonId | null) ?? null,
           questionTypeFilter: (row.question_type_filter as QuestionTypeFilter | null) ?? null,
           knowledgeLessonId: row.knowledge_lesson_id ?? null,
@@ -1627,7 +1848,7 @@ export class PgQuizStore implements QuizStoreLike {
       attemptId: row.attempt_id,
       playerId: row.player_id,
       displayName: row.display_name,
-      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      subject: normalizeSubjectId(row.subject),
       score: Number(row.score),
       accuracyPoints: Number(row.accuracy_points),
       speedBonus: Number(row.speed_bonus),
@@ -1691,7 +1912,7 @@ export class PgQuizStore implements QuizStoreLike {
       attemptId: row.attempt_id,
       playerId: row.player_id,
       displayName: row.display_name,
-      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      subject: normalizeSubjectId(row.subject),
       score: Number(row.score),
       accuracyPoints: Number(row.accuracy_points),
       speedBonus: Number(row.speed_bonus),
@@ -1886,10 +2107,10 @@ export class PgQuizStore implements QuizStoreLike {
     const counts =
       row.lesson_key && qCounts[row.lesson_key]
         ? qCounts[row.lesson_key]
-        : { total: 0, mcq: 0, trueFalse: 0 };
+        : { total: 0, mcq: 0, trueFalse: 0, shortAnswer: 0 };
     return {
       id: row.id,
-      subject: (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId,
+      subject: normalizeSubjectId(row.subject),
       chapterId: row.chapter_id,
       lessonKey: (row.lesson_key as LessonId | null) ?? null,
       title: row.published_title ?? row.title,
@@ -1957,7 +2178,7 @@ export class PgQuizStore implements QuizStoreLike {
     const row = res.rows[0];
     if (!row) return null;
 
-    const subject = (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId;
+    const subject = normalizeSubjectId(row.subject);
     const [chRes, orderedRes, progressMap, qCounts] = await Promise.all([
       this.pool.query<{ title: string }>('SELECT title FROM knowledge_chapters WHERE id = $1', [
         row.chapter_id,
@@ -2041,9 +2262,9 @@ export class PgQuizStore implements QuizStoreLike {
        WHERE is_published = 1 AND published_content_md IS NOT NULL
        GROUP BY subject`,
     );
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0 };
+    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
     for (const r of res.rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12') {
+      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
         counts[r.subject] = Number(r.total);
       }
     }
@@ -2055,12 +2276,12 @@ export class PgQuizStore implements QuizStoreLike {
     row: KnowledgeLessonRow,
     qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>>,
   ): AdminKnowledgeLesson {
-    const subject = (row.subject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12') as SubjectId;
+    const subject = normalizeSubjectId(row.subject);
     const qCounts = qCountsBySubject[subject];
     const counts =
       row.lesson_key && qCounts[row.lesson_key]
         ? qCounts[row.lesson_key]
-        : { total: 0, mcq: 0, trueFalse: 0 };
+        : { total: 0, mcq: 0, trueFalse: 0, shortAnswer: 0 };
     return {
       id: row.id,
       subject,
@@ -2089,7 +2310,7 @@ export class PgQuizStore implements QuizStoreLike {
     chapters: KnowledgeChapter[];
     lessons: AdminKnowledgeLesson[];
   }> {
-    const [chRes, lsRes, histCounts, geoCounts] = await Promise.all([
+    const [chRes, lsRes, histCounts, geoCounts, chemCounts] = await Promise.all([
       subject === 'all'
         ? this.pool.query<KnowledgeChapterRow>(
             'SELECT * FROM knowledge_chapters ORDER BY subject ASC, sort_order ASC, created_at ASC',
@@ -2113,11 +2334,13 @@ export class PgQuizStore implements QuizStoreLike {
           ),
       this.getLessonQuestionCounts('lich-su-12'),
       this.getLessonQuestionCounts('dia-ly-12'),
+      this.getLessonQuestionCounts('hoa-hoc-12'),
     ]);
 
     const qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>> = {
       'lich-su-12': histCounts,
       'dia-ly-12': geoCounts,
+      'hoa-hoc-12': chemCounts,
     };
 
     return {
@@ -2133,13 +2356,15 @@ export class PgQuizStore implements QuizStoreLike {
     );
     const row = res.rows[0];
     if (!row) return null;
-    const [histCounts, geoCounts] = await Promise.all([
+    const [histCounts, geoCounts, chemCounts] = await Promise.all([
       this.getLessonQuestionCounts('lich-su-12'),
       this.getLessonQuestionCounts('dia-ly-12'),
+      this.getLessonQuestionCounts('hoa-hoc-12'),
     ]);
     return this.mapRowToAdminLesson(row, {
       'lich-su-12': histCounts,
       'dia-ly-12': geoCounts,
+      'hoa-hoc-12': chemCounts,
     });
   }
 
@@ -2151,9 +2376,11 @@ export class PgQuizStore implements QuizStoreLike {
     sortOrder?: number;
   }): Promise<KnowledgeChapter> {
     const now = new Date().toISOString();
+    const chapterPrefix =
+      input.subject === 'dia-ly-12' ? 'dl' : input.subject === 'hoa-hoc-12' ? 'hh' : 'ls';
     const id =
       input.id?.trim() ||
-      `ch-${input.subject === 'dia-ly-12' ? 'dl' : 'ls'}-${crypto.randomUUID().slice(0, 8)}`;
+      `ch-${chapterPrefix}-${crypto.randomUUID().slice(0, 8)}`;
     const maxRes = await this.pool.query<{ m: string }>(
       'SELECT COALESCE(MAX(sort_order), 0) as m FROM knowledge_chapters WHERE subject = $1',
       [input.subject],
@@ -2237,9 +2464,11 @@ export class PgQuizStore implements QuizStoreLike {
       }
 
       const now = new Date().toISOString();
+      const lessonPrefix =
+        input.subject === 'dia-ly-12' ? 'dl12' : input.subject === 'hoa-hoc-12' ? 'hh12' : 'ls12';
       const newId =
         input.id?.trim() ||
-        `${input.subject === 'dia-ly-12' ? 'dl12' : 'ls12'}-${crypto.randomUUID().slice(0, 8)}`;
+        `${lessonPrefix}-${crypto.randomUUID().slice(0, 8)}`;
       const maxRes = await client.query<{ m: string }>(
         'SELECT COALESCE(MAX(sort_order), 0) as m FROM knowledge_lessons WHERE chapter_id = $1',
         [input.chapterId],
@@ -2793,14 +3022,23 @@ export class PgQuizStore implements QuizStoreLike {
        JOIN knowledge_lessons kl ON kl.id = plp.lesson_id
        WHERE plp.player_id = $1
        UNION
+       SELECT ce.subject
+       FROM player_essay_progress pep
+       JOIN chemistry_essays ce ON ce.id = pep.essay_id
+       WHERE pep.player_id = $1
+       UNION
        SELECT subject
        FROM student_feedback
-       WHERE player_id = $1 AND subject IN ('lich-su-12', 'dia-ly-12')`,
+       WHERE player_id = $1 AND subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')`,
       [playerId],
     );
     const targets: NotificationTarget[] = ['all'];
     for (const row of res.rows) {
-      if (row.subject === 'lich-su-12' || row.subject === 'dia-ly-12') {
+      if (
+        row.subject === 'lich-su-12' ||
+        row.subject === 'dia-ly-12' ||
+        row.subject === 'hoa-hoc-12'
+      ) {
         if (!targets.includes(row.subject)) {
           targets.push(row.subject);
         }
@@ -3124,6 +3362,394 @@ export class PgQuizStore implements QuizStoreLike {
 
   async deleteNotification(id: string): Promise<boolean> {
     const res = await this.pool.query('DELETE FROM notifications WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // ==================== STEP-BY-STEP ESSAYS (CHEMISTRY 12) ====================
+  private rowToAdminEssay(row: ChemistryEssayRow): AdminChemistryEssay {
+    return {
+      id: row.id,
+      subject: normalizeSubjectId(row.subject),
+      lesson: row.lesson as LessonId,
+      examRef: row.exam_ref,
+      title: row.title,
+      problemMd: row.problem_md,
+      media: row.media_json ? (JSON.parse(row.media_json) as QuestionMediaItem[]) : [],
+      steps: JSON.parse(row.steps_json) as EssayStep[],
+      fullSolutionMd: row.full_solution_md,
+      difficulty: row.difficulty as DifficultyLevel,
+      sortOrder: Number(row.sort_order),
+      status: row.status as EssayStatus,
+      createdAt: toIsoStringSafe(row.created_at),
+      updatedAt: toIsoStringSafe(row.updated_at),
+    };
+  }
+
+  async getEssayCounts(): Promise<SubjectCounts> {
+    const res = await this.pool.query<{ subject: string; total: string }>(
+      `SELECT subject, COUNT(*) as total FROM chemistry_essays
+       WHERE status = 'published'
+       GROUP BY subject`,
+    );
+    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    for (const r of res.rows) {
+      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+        counts[r.subject] = Number(r.total);
+      }
+    }
+    return counts;
+  }
+
+  async listStudentEssays(
+    playerId: string | null,
+    filter: { subject?: SubjectId; lesson?: LessonId | 'all' } = {},
+  ): Promise<ChemistryEssaySummary[]> {
+    const subject = filter.subject ?? 'hoa-hoc-12';
+    const clauses = ["status = 'published'", 'subject = $1'];
+    const params: string[] = [subject];
+    if (filter.lesson && filter.lesson !== 'all') {
+      params.push(filter.lesson);
+      clauses.push(`lesson = $${params.length}`);
+    }
+    const [essayRes, progRes] = await Promise.all([
+      this.pool.query<ChemistryEssayRow>(
+        `SELECT * FROM chemistry_essays
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY sort_order ASC, id ASC`,
+        params,
+      ),
+      playerId
+        ? this.pool.query<PlayerEssayProgressRow>(
+            'SELECT * FROM player_essay_progress WHERE player_id = $1',
+            [playerId],
+          )
+        : Promise.resolve({ rows: [] as PlayerEssayProgressRow[] }),
+    ]);
+
+    const progMap = new Map<string, PlayerEssayProgressRow>();
+    for (const p of progRes.rows) progMap.set(p.essay_id, p);
+
+    return essayRes.rows.map((row) => {
+      const steps = JSON.parse(row.steps_json) as EssayStep[];
+      const prog = progMap.get(row.id);
+      return {
+        id: row.id,
+        subject: normalizeSubjectId(row.subject),
+        lesson: row.lesson as LessonId,
+        examRef: row.exam_ref,
+        title: row.title,
+        difficulty: row.difficulty as DifficultyLevel,
+        sortOrder: Number(row.sort_order),
+        totalSteps: steps.length,
+        completedSteps: prog ? Number(prog.completed_steps) : 0,
+        isCompleted: prog ? Number(prog.is_completed) === 1 : false,
+        revealedSolution: prog ? Number(prog.revealed_solution) === 1 : false,
+      };
+    });
+  }
+
+  async getStudentEssayDetail(
+    essayId: string,
+    playerId: string | null,
+  ): Promise<ChemistryEssayDetail | null> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      [essayId],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+
+    const essay = this.rowToAdminEssay(row);
+    const [progRes, orderedRes] = await Promise.all([
+      playerId
+        ? this.pool.query<PlayerEssayProgressRow>(
+            'SELECT * FROM player_essay_progress WHERE player_id = $1 AND essay_id = $2',
+            [playerId, essayId],
+          )
+        : Promise.resolve({ rows: [] as PlayerEssayProgressRow[] }),
+      this.pool.query<{ id: string; title: string }>(
+        `SELECT id, title FROM chemistry_essays
+         WHERE subject = $1 AND status = 'published'
+         ORDER BY sort_order ASC, id ASC`,
+        [essay.subject],
+      ),
+    ]);
+
+    const prog = progRes.rows[0];
+    const ordered = orderedRes.rows;
+    const idx = ordered.findIndex((item) => item.id === essay.id);
+    const prevEssay = idx > 0 ? ordered[idx - 1] : null;
+    const nextEssay = idx >= 0 && idx < ordered.length - 1 ? ordered[idx + 1] : null;
+
+    const revealedSolution = prog ? Number(prog.revealed_solution) === 1 : false;
+    const stepAnswers = prog
+      ? (JSON.parse(prog.step_answers_json) as Record<string, EssayStepAnswer>)
+      : {};
+    const stepResults = prog
+      ? (JSON.parse(prog.step_results_json) as Record<string, EssayStepCheckResult>)
+      : {};
+
+    return {
+      id: essay.id,
+      subject: essay.subject,
+      lesson: essay.lesson,
+      examRef: essay.examRef,
+      title: essay.title,
+      difficulty: essay.difficulty,
+      sortOrder: essay.sortOrder,
+      totalSteps: essay.steps.length,
+      completedSteps: prog ? Number(prog.completed_steps) : 0,
+      isCompleted: prog ? Number(prog.is_completed) === 1 : false,
+      revealedSolution,
+      problemMd: essay.problemMd,
+      media: essay.media,
+      steps: essay.steps.map(toClientEssayStep),
+      stepAnswers,
+      stepResults,
+      fullSolutionMd: revealedSolution ? essay.fullSolutionMd : null,
+      prevEssay,
+      nextEssay,
+    };
+  }
+
+  async checkEssayStep(
+    essayId: string,
+    playerId: string,
+    stepId: string,
+    rawAnswer: unknown,
+  ): Promise<
+    | {
+        status: 'ok';
+        result: EssayStepCheckResult;
+        completedSteps: number;
+        totalSteps: number;
+        isCompleted: boolean;
+      }
+    | { status: 'not_found' | 'step_not_found' | 'invalid_answer' }
+  > {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      [essayId],
+    );
+    const row = res.rows[0];
+    if (!row) return { status: 'not_found' };
+
+    const essay = this.rowToAdminEssay(row);
+    const step = essay.steps.find((s) => s.id === stepId);
+    if (!step) return { status: 'step_not_found' };
+
+    const result = sanitizeAndGradeEssayStep(step, rawAnswer);
+    if (!result) return { status: 'invalid_answer' };
+
+    const existingRes = await this.pool.query<PlayerEssayProgressRow>(
+      'SELECT * FROM player_essay_progress WHERE player_id = $1 AND essay_id = $2',
+      [playerId, essayId],
+    );
+    const existing = existingRes.rows[0];
+
+    const stepAnswers: Record<string, EssayStepAnswer> = existing
+      ? JSON.parse(existing.step_answers_json)
+      : {};
+    const stepResults: Record<string, EssayStepCheckResult> = existing
+      ? JSON.parse(existing.step_results_json)
+      : {};
+    const revealedSolution = existing ? Number(existing.revealed_solution) : 0;
+
+    stepAnswers[stepId] = result.userAnswer;
+    stepResults[stepId] = result;
+
+    const totalSteps = essay.steps.length;
+    const completedSteps = essay.steps.filter((s) => stepResults[s.id]?.isCorrect).length;
+    const isCompleted = completedSteps >= totalSteps && totalSteps > 0;
+
+    await this.pool.query(
+      `INSERT INTO player_essay_progress (
+        player_id, essay_id, step_answers_json, step_results_json,
+        completed_steps, total_steps, is_completed, revealed_solution, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+      ON CONFLICT (player_id, essay_id) DO UPDATE SET
+        step_answers_json = EXCLUDED.step_answers_json,
+        step_results_json = EXCLUDED.step_results_json,
+        completed_steps = EXCLUDED.completed_steps,
+        total_steps = EXCLUDED.total_steps,
+        is_completed = EXCLUDED.is_completed,
+        revealed_solution = EXCLUDED.revealed_solution,
+        updated_at = NOW()`,
+      [
+        playerId,
+        essayId,
+        JSON.stringify(stepAnswers),
+        JSON.stringify(stepResults),
+        completedSteps,
+        totalSteps,
+        isCompleted ? 1 : 0,
+        revealedSolution,
+      ],
+    );
+
+    return {
+      status: 'ok',
+      result,
+      completedSteps,
+      totalSteps,
+      isCompleted,
+    };
+  }
+
+  async revealEssaySolution(
+    essayId: string,
+    playerId: string,
+  ): Promise<{
+    fullSolutionMd: string;
+    stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }>;
+  } | null> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      [essayId],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+
+    const essay = this.rowToAdminEssay(row);
+    const existingRes = await this.pool.query<PlayerEssayProgressRow>(
+      'SELECT * FROM player_essay_progress WHERE player_id = $1 AND essay_id = $2',
+      [playerId, essayId],
+    );
+    const existing = existingRes.rows[0];
+
+    await this.pool.query(
+      `INSERT INTO player_essay_progress (
+        player_id, essay_id, step_answers_json, step_results_json,
+        completed_steps, total_steps, is_completed, revealed_solution, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, NOW())
+      ON CONFLICT (player_id, essay_id) DO UPDATE SET
+        revealed_solution = 1,
+        updated_at = NOW()`,
+      [
+        playerId,
+        essayId,
+        existing?.step_answers_json ?? '{}',
+        existing?.step_results_json ?? '{}',
+        Number(existing?.completed_steps ?? 0),
+        essay.steps.length,
+        Number(existing?.is_completed ?? 0),
+      ],
+    );
+
+    const stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }> = {};
+    for (const s of essay.steps) {
+      stepSolutions[s.id] = { displayAnswer: s.displayAnswer, explanationMd: s.explanationMd };
+    }
+    return { fullSolutionMd: essay.fullSolutionMd, stepSolutions };
+  }
+
+  async resetEssayProgress(essayId: string, playerId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      'DELETE FROM player_essay_progress WHERE player_id = $1 AND essay_id = $2',
+      [playerId, essayId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listAdminEssays(
+    filter: {
+      subject?: SubjectId | 'all';
+      lesson?: LessonId | 'all';
+      status?: EssayStatus | 'all';
+      search?: string;
+    } = {},
+  ): Promise<AdminChemistryEssay[]> {
+    const clauses: string[] = ['1 = 1'];
+    const params: string[] = [];
+    if (filter.subject && filter.subject !== 'all') {
+      params.push(filter.subject);
+      clauses.push(`subject = $${params.length}`);
+    }
+    if (filter.lesson && filter.lesson !== 'all') {
+      params.push(filter.lesson);
+      clauses.push(`lesson = $${params.length}`);
+    }
+    if (filter.status && filter.status !== 'all') {
+      params.push(filter.status);
+      clauses.push(`status = $${params.length}`);
+    }
+    if (filter.search && filter.search.trim().length > 0) {
+      params.push(`%${escapeSqlLikePattern(filter.search.trim().toLowerCase())}%`);
+      const p = `$${params.length}`;
+      clauses.push(
+        `(LOWER(id) LIKE ${p} ESCAPE '\\' OR LOWER(title) LIKE ${p} ESCAPE '\\' OR LOWER(exam_ref) LIKE ${p} ESCAPE '\\' OR LOWER(problem_md) LIKE ${p} ESCAPE '\\')`,
+      );
+    }
+    const res = await this.pool.query<ChemistryEssayRow>(
+      `SELECT * FROM chemistry_essays
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY sort_order ASC, id ASC`,
+      params,
+    );
+    return res.rows.map((r) => this.rowToAdminEssay(r));
+  }
+
+  async getAdminEssayById(id: string): Promise<AdminChemistryEssay | null> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      'SELECT * FROM chemistry_essays WHERE id = $1',
+      [id],
+    );
+    return res.rows[0] ? this.rowToAdminEssay(res.rows[0]) : null;
+  }
+
+  private async upsertAdminEssayWithClient(
+    client: PoolClient,
+    essay: AdminChemistryEssay,
+  ): Promise<void> {
+    await client.query(
+      `INSERT INTO chemistry_essays (
+        id, subject, lesson, exam_ref, title, problem_md, media_json, steps_json,
+        full_solution_md, difficulty, sort_order, status, created_at, updated_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, $8,
+        $9, $10, $11, $12, $13::timestamptz, $14::timestamptz
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        subject = EXCLUDED.subject,
+        lesson = EXCLUDED.lesson,
+        exam_ref = EXCLUDED.exam_ref,
+        title = EXCLUDED.title,
+        problem_md = EXCLUDED.problem_md,
+        media_json = EXCLUDED.media_json,
+        steps_json = EXCLUDED.steps_json,
+        full_solution_md = EXCLUDED.full_solution_md,
+        difficulty = EXCLUDED.difficulty,
+        sort_order = EXCLUDED.sort_order,
+        status = EXCLUDED.status,
+        updated_at = EXCLUDED.updated_at`,
+      [
+        essay.id,
+        essay.subject,
+        essay.lesson,
+        essay.examRef,
+        essay.title,
+        essay.problemMd,
+        JSON.stringify(essay.media ?? []),
+        JSON.stringify(essay.steps),
+        essay.fullSolutionMd,
+        essay.difficulty,
+        essay.sortOrder,
+        essay.status,
+        essay.createdAt,
+        essay.updatedAt,
+      ],
+    );
+  }
+
+  async upsertAdminEssay(essay: AdminChemistryEssay): Promise<AdminChemistryEssay> {
+    await this.withTransaction(async (client) => {
+      await this.upsertAdminEssayWithClient(client, essay);
+    });
+    return (await this.getAdminEssayById(essay.id))!;
+  }
+
+  async deleteAdminEssay(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM chemistry_essays WHERE id = $1', [id]);
     return (res.rowCount ?? 0) > 0;
   }
 }

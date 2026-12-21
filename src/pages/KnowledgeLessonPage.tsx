@@ -4,6 +4,7 @@ import {
   Bookmark,
   CheckCircle2,
   Circle,
+  ClipboardList,
   Info,
   Play,
 } from 'lucide-react';
@@ -253,8 +254,11 @@ export function KnowledgeLessonPage() {
                         {lesson.questionCounts.total} câu hỏi
                       </strong>{' '}
                       ({lesson.questionCounts.mcq} Trắc nghiệm ABCD ·{' '}
-                      {lesson.questionCounts.trueFalse} Đúng/Sai). Bạn có thể chọn luyện riêng từng
-                      dạng hoặc cả hai dạng.
+                      {lesson.questionCounts.trueFalse} Đúng/Sai
+                      {(lesson.questionCounts.shortAnswer ?? 0) > 0
+                        ? ` · ${lesson.questionCounts.shortAnswer} Trả lời ngắn`
+                        : ''}
+                      ). Bạn có thể chọn luyện riêng từng dạng hoặc tất cả.
                     </p>
                   ) : (
                     <p className="mt-1 text-sm text-slate-600">
@@ -264,19 +268,30 @@ export function KnowledgeLessonPage() {
                   )}
                 </div>
 
-                {lesson.lessonKey && lesson.questionCounts.total > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setQuizError(null);
-                      setPracticeOpen(true);
-                    }}
-                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-white hover:bg-accent-hover"
-                  >
-                    <Play className="h-4 w-4" />
-                    Luyện tập bài này
-                  </button>
-                )}
+                <div className="flex shrink-0 flex-wrap gap-2">
+                  {lesson.subject === 'hoa-hoc-12' && (
+                    <Link
+                      to="/essays"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
+                    >
+                      <ClipboardList className="h-4 w-4" />
+                      Tự luận từng bước
+                    </Link>
+                  )}
+                  {lesson.lessonKey && lesson.questionCounts.total > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuizError(null);
+                        setPracticeOpen(true);
+                      }}
+                      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-white hover:bg-accent-hover"
+                    >
+                      <Play className="h-4 w-4" />
+                      Luyện tập bài này
+                    </button>
+                  )}
+                </div>
               </div>
             </section>
 

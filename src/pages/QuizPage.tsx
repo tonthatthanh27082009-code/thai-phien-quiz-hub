@@ -11,6 +11,7 @@ import {
   type LiveAttemptStats,
   type McqOptionKey,
   type PartialTfAnswer,
+  type ShortAnswerUserAnswer,
   type StatementKey,
 } from '@shared/types';
 import { QuestionCard } from '../components/QuestionCard';
@@ -93,7 +94,10 @@ export function QuizPage() {
     };
   }, [attempt, attemptId, navigate]);
 
-  async function submitSingleAnswer(questionId: string, answer: McqOptionKey | PartialTfAnswer) {
+  async function submitSingleAnswer(
+    questionId: string,
+    answer: McqOptionKey | PartialTfAnswer | ShortAnswerUserAnswer,
+  ) {
     if (!attemptId || answering || gradedItems[questionId]) return;
     setAnswering(true);
     setAnswerError(null);
@@ -135,6 +139,17 @@ export function QuizPage() {
     if (isComplete) {
       void submitSingleAnswer(questionId, nextDraft);
     }
+  }
+
+  function handleChangeShortAnswerDraft(questionId: string, nextDraft: ShortAnswerUserAnswer) {
+    if (gradedItems[questionId] || answering) return;
+    setDraftAnswers((prev) => ({ ...prev, [questionId]: nextDraft }));
+  }
+
+  function handleSubmitShortAnswer(questionId: string, answer: ShortAnswerUserAnswer) {
+    if (gradedItems[questionId] || answering) return;
+    setDraftAnswers((prev) => ({ ...prev, [questionId]: answer }));
+    void submitSingleAnswer(questionId, answer);
   }
 
   function goToQuestion(nextIdx: number) {
@@ -324,6 +339,10 @@ export function QuizPage() {
           submitting={answering}
           onSelectMcq={(key) => handleSelectMcq(currentQuestion.id, key)}
           onChangeTfDraft={(draft) => handleChangeTfDraft(currentQuestion.id, draft)}
+          onChangeShortAnswerDraft={(draft) =>
+            handleChangeShortAnswerDraft(currentQuestion.id, draft)
+          }
+          onSubmitShortAnswer={(ans) => handleSubmitShortAnswer(currentQuestion.id, ans)}
         />
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">

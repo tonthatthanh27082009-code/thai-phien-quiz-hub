@@ -1,18 +1,21 @@
-import { CheckCircle2, MinusCircle, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, MinusCircle, Send, XCircle } from 'lucide-react';
 import {
   DIFFICULTY_LABELS,
   getLessonShortLabel,
   QUESTION_TYPE_LABELS,
+  SHORT_ANSWER_MODE_LABELS,
   SOURCE_LABELS,
   type ClientQuestion,
   type GradedQuestionItem,
   type McqOptionKey,
   type PartialTfAnswer,
+  type ShortAnswerUserAnswer,
   type StatementKey,
   type TfAnswer,
   type UserAnswer,
 } from '@shared/types';
 import { formatScore } from '../lib/format';
+import { ChemText, formatCalculationDisplay } from './ChemTextRenderer';
 
 interface QuestionCardProps {
   index: number;
@@ -23,6 +26,8 @@ interface QuestionCardProps {
   submitting: boolean;
   onSelectMcq: (key: McqOptionKey) => void;
   onChangeTfDraft: (next: PartialTfAnswer) => void;
+  onChangeShortAnswerDraft?: (next: ShortAnswerUserAnswer) => void;
+  onSubmitShortAnswer?: (answer: ShortAnswerUserAnswer) => void;
 }
 
 const MCQ_KEYS: McqOptionKey[] = ['A', 'B', 'C', 'D'];
@@ -37,16 +42,29 @@ export function QuestionCard({
   submitting,
   onSelectMcq,
   onChangeTfDraft,
+  onChangeShortAnswerDraft,
+  onSubmitShortAnswer,
 }: QuestionCardProps) {
   const lessonLabel = getLessonShortLabel(question.lesson);
   const isLocked = Boolean(gradedResult) || submitting;
 
   const activeAnswer = gradedResult ? gradedResult.userAnswer : draftAnswer;
   const tfValue: PartialTfAnswer =
-    question.questionType === 'true_false' && activeAnswer && typeof activeAnswer === 'object'
+    question.questionType === 'true_false' &&
+    activeAnswer &&
+    typeof activeAnswer === 'object' &&
+    !('mode' in activeAnswer)
       ? activeAnswer
       : {};
   const tfFilledCount = STMT_KEYS.filter((k) => typeof tfValue[k] === 'boolean').length;
+
+  const shortAnswerValue: ShortAnswerUserAnswer | null =
+    question.questionType === 'short_answer' &&
+    activeAnswer &&
+    typeof activeAnswer === 'object' &&
+    'mode' in activeAnswer
+      ? activeAnswer
+      : null;
 
   function handleTfSelect(key: StatementKey, value: boolean) {
     if (isLocked) return;
@@ -55,6 +73,38 @@ export function QuestionCard({
       [key]: value,
     });
   }
+
+  function handleToggleSelectCountItem(itemId: string) {
+    if (isLocked || !onChangeShortAnswerDraft) return;
+    const currentIds =
+      shortAnswerValue?.mode === 'select_count' ? shortAnswerValue.selectedIds : [];
+    const nextIds = currentIds.includes(itemId)
+      ? currentIds.filter((id) => id !== itemId)
+      : [...currentIds, itemId];
+    onChangeShortAnswerDraft({ mode: 'select_count', selectedIds: nextIds });
+  }
+
+  function handleSubmitShort(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (isLocked || !onSubmitShortAnswer || !question.shortAnswerConfig) return;
+    const cfg = question.shortAnswerConfig;
+    if (cfg.mode === 'calculation') {
+      const val = shortAnswerValue?.mode === 'calculation' ? shortAnswerValue.value.trim() : '';
+      if (!val) return;
+      onSubmitShortAnswer({ mode: 'calculation', value: val });
+    } else if (cfg.mode === 'select_count') {
+      const selectedIds =
+        shortAnswerValue?.mode === 'select_count' ? shortAnswerValue.selectedIds : [];
+      if (selectedIds.length === 0) return;
+      onSubmitShortAnswer({ mode: 'select_count', selectedIds });
+    } else {
+      const val = shortAnswerValue?.mode === 'text' ? shortAnswerValue.value.trim() : '';
+      if (!val) return;
+      onSubmitShortAnswer({ mode: 'text', value: val });
+    }
+  }
+
+  const gradedShortCfg = gradedResult?.shortAnswerConfig ?? null;
 
   return (
     <article className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -68,22 +118,48 @@ export function QuestionCard({
         </span>
         <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-600">
           {QUESTION_TYPE_LABELS[question.questionType]}
+          {question.questionType === 'short_answer' && question.shortAnswerConfig
+            ? ` · ${SHORT_ANSWER_MODE_LABELS[question.shortAnswerConfig.mode]}`
+            : ''}
         </span>
         <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-500">
           {DIFFICULTY_LABELS[question.difficulty]}
         </span>
       </div>
 
-      <h2 className="mt-4 whitespace-pre-line text-base font-semibold leading-relaxed text-slate-900 sm:text-lg">
-        {question.questionText}
+      <h2 className="mt-4 text-base font-semibold leading-relaxed text-slate-900 sm:text-lg">
+        <ChemText text={question.questionText} />
       </h2>
 
       {question.passage && (
-        <blockquote className="mt-4 whitespace-pre-line rounded-lg border-l-4 border-accent/60 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-700">
-          {question.passage}
+        <blockquote className="mt-4 rounded-lg border-l-4 border-accent/60 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-700">
+          <ChemText text={question.passage} />
         </blockquote>
       )}
 
+      {question.media && question.media.length > 0 && (
+        <div className="mt-4 space-y-3">
+          {question.media.map((m, idx) => (
+            <figure
+              key={idx}
+              className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-center"
+            >
+              <img
+                src={m.url}
+                alt={m.alt}
+                className="mx-auto max-h-72 w-auto max-w-full rounded bg-white object-contain"
+              />
+              {m.caption && (
+                <figcaption className="mt-2 text-xs text-slate-600">
+                  <ChemText text={m.caption} preserveLineBreaks={false} />
+                </figcaption>
+              )}
+            </figure>
+          ))}
+        </div>
+      )}
+
+      {/* ==================== MCQ ==================== */}
       {question.questionType === 'mcq' && question.options && (
         <div className="mt-5 space-y-2.5" role="radiogroup" aria-label={`Câu ${index + 1}`}>
           {MCQ_KEYS.map((key) => {
@@ -128,7 +204,9 @@ export function QuestionCard({
                 >
                   {key}
                 </span>
-                <span className="flex-1">{question.options![key]}</span>
+                <span className="flex-1">
+                  <ChemText text={question.options![key]} />
+                </span>
                 {gradedResult && isCorrectChoice && (
                   <span className="shrink-0 self-center text-xs font-semibold text-green-700">
                     Đáp án đúng
@@ -145,6 +223,7 @@ export function QuestionCard({
         </div>
       )}
 
+      {/* ==================== TRUE / FALSE ==================== */}
       {question.questionType === 'true_false' && question.statements && (
         <div className="mt-5 space-y-3">
           {STMT_KEYS.map((key) => {
@@ -169,7 +248,7 @@ export function QuestionCard({
                 <div className="flex-1">
                   <p className="text-sm leading-relaxed text-slate-800 sm:text-[15px]">
                     <strong className="mr-1.5 text-slate-900">{key})</strong>
-                    {question.statements![key]}
+                    <ChemText text={question.statements![key]} />
                   </p>
                   {gradedResult && (
                     <p className="mt-1.5 text-xs font-medium">
@@ -230,10 +309,222 @@ export function QuestionCard({
         </div>
       )}
 
+      {/* ==================== SHORT ANSWER ==================== */}
+      {question.questionType === 'short_answer' && question.shortAnswerConfig && (
+        <div className="mt-5">
+          {/* Mode A: Calculation */}
+          {question.shortAnswerConfig.mode === 'calculation' && (
+            <form onSubmit={handleSubmitShort} className="space-y-3">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <div className="relative flex flex-1 items-center">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    disabled={isLocked}
+                    value={shortAnswerValue?.mode === 'calculation' ? shortAnswerValue.value : ''}
+                    onChange={(e) =>
+                      onChangeShortAnswerDraft?.({
+                        mode: 'calculation',
+                        value: e.target.value,
+                      })
+                    }
+                    placeholder="Nhập kết quả số (chấp nhận dấu phẩy hoặc chấm, VD: 1,56)"
+                    aria-label="Nhập kết quả tính toán"
+                    className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:border-accent disabled:bg-slate-50 disabled:text-slate-700"
+                  />
+                  {question.shortAnswerConfig.unit && (
+                    <span className="ml-2 shrink-0 rounded-lg border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-700 sm:text-sm">
+                      {question.shortAnswerConfig.unit}
+                    </span>
+                  )}
+                </div>
+
+                {!gradedResult && (
+                  <button
+                    type="submit"
+                    disabled={
+                      isLocked ||
+                      !(
+                        shortAnswerValue?.mode === 'calculation' &&
+                        shortAnswerValue.value.trim().length > 0
+                      )
+                    }
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send className="h-4 w-4" />
+                    {submitting ? 'Đang chấm...' : 'Kiểm tra đáp án'}
+                  </button>
+                )}
+              </div>
+
+              {question.shortAnswerConfig.roundingNote && (
+                <p className="text-xs text-slate-500">
+                  Lưu ý: {question.shortAnswerConfig.roundingNote}
+                </p>
+              )}
+            </form>
+          )}
+
+          {/* Mode B: Select & Count (Anti-guessing checkboxes + per-option explanations) */}
+          {question.shortAnswerConfig.mode === 'select_count' && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3.5 py-2.5 text-xs text-slate-700">
+                <span className="font-medium text-slate-800">
+                  {question.shortAnswerConfig.promptLabel ??
+                    'Chọn chính xác tất cả các chất / nhận định thỏa mãn điều kiện:'}
+                </span>
+                <span className="rounded-md bg-white px-2.5 py-1 font-bold text-accent ring-1 ring-blue-200">
+                  Đã chọn:{' '}
+                  {shortAnswerValue?.mode === 'select_count'
+                    ? shortAnswerValue.selectedIds.length
+                    : 0}{' '}
+                  mục
+                </span>
+              </div>
+
+              <div className="space-y-2" role="group" aria-label="Chọn các mục thỏa mãn">
+                {question.shortAnswerConfig.items.map((item) => {
+                  const selectedIds =
+                    shortAnswerValue?.mode === 'select_count' ? shortAnswerValue.selectedIds : [];
+                  const isChecked = selectedIds.includes(item.id);
+                  const gradedItemDetail =
+                    gradedShortCfg?.mode === 'select_count'
+                      ? gradedShortCfg.items.find((g) => g.id === item.id)
+                      : undefined;
+
+                  let rowCls =
+                    'border-slate-200 bg-white text-slate-800 hover:border-accent/60 hover:bg-blue-50/30';
+                  let boxCls = 'border-slate-300 bg-white text-transparent';
+                  let statusTag: { text: string; cls: string } | null = null;
+
+                  if (gradedItemDetail) {
+                    if (isChecked && gradedItemDetail.isCorrect) {
+                      rowCls = 'border-green-400 bg-green-50/80 text-green-950';
+                      boxCls = 'border-green-600 bg-green-600 text-white';
+                      statusTag = { text: 'Chọn đúng', cls: 'bg-green-100 text-green-800' };
+                    } else if (isChecked && !gradedItemDetail.isCorrect) {
+                      rowCls = 'border-red-400 bg-red-50/80 text-red-950';
+                      boxCls = 'border-red-600 bg-red-600 text-white';
+                      statusTag = { text: 'Chọn nhầm', cls: 'bg-red-100 text-red-800' };
+                    } else if (!isChecked && gradedItemDetail.isCorrect) {
+                      rowCls = 'border-amber-400 bg-amber-50/80 text-amber-950';
+                      boxCls = 'border-amber-500 bg-amber-100 text-amber-800';
+                      statusTag = { text: 'Bị bỏ sót (Đúng)', cls: 'bg-amber-100 text-amber-900' };
+                    } else {
+                      rowCls = 'border-slate-200 bg-slate-50/70 text-slate-600';
+                      boxCls = 'border-slate-300 bg-white text-transparent';
+                      statusTag = { text: 'Không thỏa mãn', cls: 'bg-slate-200/80 text-slate-600' };
+                    }
+                  } else if (isChecked) {
+                    rowCls = 'border-accent bg-blue-50/70 text-slate-900';
+                    boxCls = 'border-accent bg-accent text-white';
+                  }
+
+                  return (
+                    <div key={item.id} className={`rounded-lg border transition-colors ${rowCls}`}>
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isChecked}
+                        disabled={isLocked}
+                        onClick={() => handleToggleSelectCountItem(item.id)}
+                        className={`flex min-h-11 w-full items-start gap-3 px-3.5 py-2.5 text-left text-sm leading-relaxed ${
+                          isLocked ? 'cursor-default' : 'cursor-pointer'
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${boxCls}`}
+                        >
+                          <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                        </span>
+                        <span className="flex-1">
+                          <ChemText text={item.label} />
+                        </span>
+                        {statusTag && (
+                          <span
+                            className={`shrink-0 rounded px-2 py-0.5 text-[11px] font-semibold ${statusTag.cls}`}
+                          >
+                            {statusTag.text}
+                          </span>
+                        )}
+                      </button>
+
+                      {gradedItemDetail && (
+                        <div className="border-t border-black/5 px-3.5 py-2 pl-11 text-xs leading-relaxed text-slate-700">
+                          <ChemText text={gradedItemDetail.explanation} />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!gradedResult && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-slate-500">
+                    Bắt buộc nhận diện chính xác từng mục (chấm đúng trọn vẹn khi chọn đủ và không
+                    chọn nhầm).
+                  </p>
+                  <button
+                    type="button"
+                    disabled={
+                      isLocked ||
+                      !(
+                        shortAnswerValue?.mode === 'select_count' &&
+                        shortAnswerValue.selectedIds.length > 0
+                      )
+                    }
+                    onClick={() => handleSubmitShort()}
+                    className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-5 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send className="h-4 w-4" />
+                    {submitting ? 'Đang chấm...' : 'Kiểm tra đáp án'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Mode C: Text */}
+          {question.shortAnswerConfig.mode === 'text' && (
+            <form onSubmit={handleSubmitShort} className="flex flex-col gap-2.5 sm:flex-row">
+              <input
+                type="text"
+                disabled={isLocked}
+                value={shortAnswerValue?.mode === 'text' ? shortAnswerValue.value : ''}
+                onChange={(e) =>
+                  onChangeShortAnswerDraft?.({
+                    mode: 'text',
+                    value: e.target.value,
+                  })
+                }
+                placeholder={question.shortAnswerConfig.placeholder ?? 'Nhập đáp án ngắn...'}
+                aria-label="Nhập câu trả lời ngắn"
+                className="min-h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-accent disabled:bg-slate-50"
+              />
+              {!gradedResult && (
+                <button
+                  type="submit"
+                  disabled={
+                    isLocked ||
+                    !(shortAnswerValue?.mode === 'text' && shortAnswerValue.value.trim().length > 0)
+                  }
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Send className="h-4 w-4" />
+                  {submitting ? 'Đang chấm...' : 'Kiểm tra đáp án'}
+                </button>
+              )}
+            </form>
+          )}
+        </div>
+      )}
+
       {submitting && !gradedResult && question.questionType === 'mcq' && (
         <p className="mt-4 text-xs font-medium text-slate-500">Đang chấm điểm...</p>
       )}
 
+      {/* ==================== GRADED FEEDBACK BANNER ==================== */}
       {gradedResult && (
         <div
           role="status"
@@ -288,21 +579,41 @@ export function QuestionCard({
             {gradedResult.questionType === 'mcq' && gradedResult.options ? (
               <span>
                 {String(gradedResult.correctAnswer)}.{' '}
-                {gradedResult.options[gradedResult.correctAnswer as McqOptionKey]}
+                <ChemText
+                  text={gradedResult.options[gradedResult.correctAnswer as McqOptionKey]}
+                  preserveLineBreaks={false}
+                />
               </span>
-            ) : (
+            ) : gradedResult.questionType === 'true_false' ? (
               <span>
                 {STMT_KEYS.map(
-                  (k) =>
-                    `${k}) ${(gradedResult.correctAnswer as TfAnswer)[k] ? 'Đúng' : 'Sai'}`,
+                  (k) => `${k}) ${(gradedResult.correctAnswer as TfAnswer)[k] ? 'Đúng' : 'Sai'}`,
                 ).join(' · ')}
               </span>
+            ) : gradedShortCfg?.mode === 'select_count' ? (
+              <span>
+                {gradedShortCfg.resultFormat === 'sequence'
+                  ? `Dãy thứ tự: ${gradedShortCfg.items
+                      .filter((i) => i.isCorrect)
+                      .map((i) => i.id)
+                      .join('')}`
+                  : `Có ${gradedShortCfg.items.filter((i) => i.isCorrect).length} mục thỏa mãn`}
+              </span>
+            ) : gradedShortCfg?.mode === 'calculation' ? (
+              <span>
+                {formatCalculationDisplay(gradedShortCfg.displayAnswer, gradedShortCfg.unit)}
+              </span>
+            ) : gradedShortCfg?.mode === 'text' ? (
+              <ChemText text={gradedShortCfg.displayAnswer} preserveLineBreaks={false} />
+            ) : (
+              <span>{String(gradedResult.correctAnswer)}</span>
             )}
           </p>
 
           <div className="mt-2.5 border-t border-slate-200/80 pt-2.5 text-xs leading-relaxed text-slate-700 sm:text-sm">
-            <strong className="text-slate-900">Giải thích:</strong> {gradedResult.explanation}
-            <span className="mt-1 block text-[11px] text-slate-500">
+            <strong className="text-slate-900">Giải thích:</strong>{' '}
+            <ChemText text={gradedResult.explanation} />
+            <span className="mt-1.5 block text-[11px] text-slate-500">
               Nguồn: {SOURCE_LABELS[gradedResult.source]} — {gradedResult.sourceRef} (
               {gradedResult.id})
             </span>

@@ -1,4 +1,4 @@
-export type SubjectId = 'lich-su-12' | 'dia-ly-12';
+export type SubjectId = 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12';
 
 export type HistoryLessonId =
   | 'bai-4'
@@ -23,12 +23,28 @@ export type GeographyLessonId =
   | 'dia-khac'
   | `dia-bai-${number}`;
 
-export type LessonId = HistoryLessonId | GeographyLessonId;
+export type ChemistryLessonId =
+  | 'hoa-bai-1'
+  | 'hoa-bai-2'
+  | 'hoa-bai-4'
+  | 'hoa-bai-5'
+  | 'hoa-bai-6'
+  | 'hoa-bai-8'
+  | 'hoa-bai-9'
+  | 'hoa-bai-10'
+  | 'hoa-bai-12'
+  | 'hoa-bai-13'
+  | 'hoa-bai-15'
+  | 'hoa-bai-16'
+  | `hoa-bai-${number}`;
+
+export type LessonId = HistoryLessonId | GeographyLessonId | ChemistryLessonId;
 export type QuestionTypeFilter = 'all' | QuestionType;
 export type KnowledgeImportance = 'trong_tam' | 'kien_thuc_nen' | 'mo_rong';
 export type KnowledgeStatus = 'draft' | 'reviewed' | 'published';
 
-export type QuestionType = 'mcq' | 'true_false';
+export type QuestionType = 'mcq' | 'true_false' | 'short_answer';
+export type ShortAnswerMode = 'calculation' | 'select_count' | 'text';
 export type McqOptionKey = 'A' | 'B' | 'C' | 'D';
 export type StatementKey = 'a' | 'b' | 'c' | 'd';
 export type DifficultyLevel = 'nhan_biet' | 'thong_hieu' | 'van_dung';
@@ -59,6 +75,13 @@ export const SUBJECTS: SubjectMeta[] = [
     description:
       'Ôn tập Địa lí lớp 12 theo đề cương HK I (Lao động, Đô thị hóa, Cơ cấu kinh tế, Nông – Lâm – Thủy sản, Công nghiệp).',
   },
+  {
+    id: 'hoa-hoc-12',
+    name: 'Hóa học 12',
+    shortName: 'Hóa học',
+    description:
+      'Ôn tập Hóa học lớp 12 HK I (Ester – Lipid, Carbohydrate, Nitrogen, Polymer, Pin điện & Điện phân) gồm trắc nghiệm, trả lời ngắn và tự luận từng bước.',
+  },
 ];
 
 export const SUBJECT_MAP: Record<SubjectId, SubjectMeta> = SUBJECTS.reduce(
@@ -70,6 +93,17 @@ export const SUBJECT_MAP: Record<SubjectId, SubjectMeta> = SUBJECTS.reduce(
 );
 
 export type SubjectCounts = Record<SubjectId, number>;
+
+export function normalizeSubjectId(raw: string | null | undefined): SubjectId {
+  if (raw === 'dia-ly-12') return 'dia-ly-12';
+  if (raw === 'hoa-hoc-12') return 'hoa-hoc-12';
+  return 'lich-su-12';
+}
+
+export function parseSubjectFilter(raw: string | null | undefined): SubjectId | 'all' {
+  if (raw === 'lich-su-12' || raw === 'dia-ly-12' || raw === 'hoa-hoc-12') return raw;
+  return 'all';
+}
 
 export interface McqOptions {
   A: string;
@@ -92,9 +126,76 @@ export interface TfAnswer {
   d: boolean;
 }
 
+export interface QuestionMediaItem {
+  url: string;
+  alt: string;
+  caption?: string;
+}
+
+export interface ShortAnswerSelectItem {
+  id: string;
+  label: string;
+}
+
+export interface ShortAnswerSelectItemDetail extends ShortAnswerSelectItem {
+  isCorrect: boolean;
+  explanation: string;
+}
+
+export interface ShortAnswerCalculationConfig {
+  mode: 'calculation';
+  unit?: string;
+  roundingNote?: string;
+  tolerance: number;
+  expectedNumber: number;
+  displayAnswer: string;
+}
+
+export interface ShortAnswerSelectCountConfig {
+  mode: 'select_count';
+  promptLabel?: string;
+  resultFormat?: 'count' | 'sequence';
+  items: ShortAnswerSelectItemDetail[];
+}
+
+export interface ShortAnswerTextConfig {
+  mode: 'text';
+  placeholder?: string;
+  acceptableAnswers: string[];
+  displayAnswer: string;
+  caseSensitive?: boolean;
+}
+
+export type ShortAnswerConfig =
+  | ShortAnswerCalculationConfig
+  | ShortAnswerSelectCountConfig
+  | ShortAnswerTextConfig;
+
+export type ClientShortAnswerConfig =
+  | {
+      mode: 'calculation';
+      unit?: string;
+      roundingNote?: string;
+    }
+  | {
+      mode: 'select_count';
+      promptLabel?: string;
+      resultFormat?: 'count' | 'sequence';
+      items: ShortAnswerSelectItem[];
+    }
+  | {
+      mode: 'text';
+      placeholder?: string;
+    };
+
+export type ShortAnswerUserAnswer =
+  | { mode: 'calculation'; value: string }
+  | { mode: 'select_count'; selectedIds: string[]; countInput?: string }
+  | { mode: 'text'; value: string };
+
 export type PartialTfAnswer = Partial<Record<StatementKey, boolean>>;
-export type CorrectAnswer = McqOptionKey | TfAnswer;
-export type UserAnswer = McqOptionKey | PartialTfAnswer | null;
+export type CorrectAnswer = McqOptionKey | TfAnswer | string | string[];
+export type UserAnswer = McqOptionKey | PartialTfAnswer | ShortAnswerUserAnswer | null;
 export type AnswersMap = Record<string, UserAnswer>;
 
 export interface Question {
@@ -106,6 +207,8 @@ export interface Question {
   passage: string | null;
   options: McqOptions | null;
   statements: TfStatements | null;
+  shortAnswerConfig?: ShortAnswerConfig | null;
+  media?: QuestionMediaItem[] | null;
   correctAnswer: CorrectAnswer;
   explanation: string;
   difficulty: DifficultyLevel;
@@ -126,6 +229,8 @@ export interface ClientQuestion {
   passage: string | null;
   options: McqOptions | null;
   statements: TfStatements | null;
+  shortAnswerConfig?: ClientShortAnswerConfig | null;
+  media?: QuestionMediaItem[] | null;
   difficulty: DifficultyLevel;
   source: QuestionSource;
 }
@@ -395,7 +500,106 @@ export const GEOGRAPHY_LESSONS: LessonMeta[] = [
   },
 ];
 
-export const LESSONS: LessonMeta[] = [...HISTORY_LESSONS, ...GEOGRAPHY_LESSONS];
+export const CHEMISTRY_LESSONS: LessonMeta[] = [
+  {
+    id: 'hoa-bai-1',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 1: Ester – Lipid',
+    title: 'Chương 1 – Bài 1: Ester – Lipid',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-2',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 2: Xà phòng & Giặt rửa',
+    title: 'Chương 1 – Bài 2: Xà phòng và chất giặt rửa',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-4',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 4: Glucose & Fructose',
+    title: 'Chương 2 – Bài 4: Giới thiệu về carbohydrate. Glucose và fructose',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-5',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 5: Saccharose & Maltose',
+    title: 'Chương 2 – Bài 5: Saccharose và maltose',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-6',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 6: Tinh bột & Cellulose',
+    title: 'Chương 2 – Bài 6: Tinh bột và cellulose',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-8',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 8: Amine',
+    title: 'Chương 3 – Bài 8: Amine',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-9',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 9: Amino acid & Peptide',
+    title: 'Chương 3 – Bài 9: Amino acid và peptide',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-10',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 10: Protein & Enzyme',
+    title: 'Chương 3 – Bài 10: Protein và enzyme',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-12',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 12: Đại cương Polymer',
+    title: 'Chương 4 – Bài 12: Đại cương về polymer',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-13',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 13: Vật liệu Polymer',
+    title: 'Chương 4 – Bài 13: Vật liệu polymer',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-15',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 15: Thế điện cực & Pin',
+    title: 'Chương 5 – Bài 15: Thế điện cực và nguồn điện hoá học',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+  {
+    id: 'hoa-bai-16',
+    subject: 'hoa-hoc-12',
+    shortLabel: 'Bài 16: Điện phân',
+    title: 'Chương 5 – Bài 16: Điện phân',
+    group: 'trong_tam',
+    targetCount: 0,
+  },
+];
+
+export const LESSONS: LessonMeta[] = [...HISTORY_LESSONS, ...GEOGRAPHY_LESSONS, ...CHEMISTRY_LESSONS];
 
 export const LESSON_MAP: Record<string, LessonMeta> = LESSONS.reduce(
   (acc, item) => {
@@ -407,7 +611,9 @@ export const LESSON_MAP: Record<string, LessonMeta> = LESSONS.reduce(
 
 export function getLessonsBySubject(subject: SubjectId | 'all'): LessonMeta[] {
   if (subject === 'all') return LESSONS;
-  return subject === 'dia-ly-12' ? GEOGRAPHY_LESSONS : HISTORY_LESSONS;
+  if (subject === 'dia-ly-12') return GEOGRAPHY_LESSONS;
+  if (subject === 'hoa-hoc-12') return CHEMISTRY_LESSONS;
+  return HISTORY_LESSONS;
 }
 
 export function getLessonShortLabel(lessonId: string): string {
@@ -415,6 +621,8 @@ export function getLessonShortLabel(lessonId: string): string {
   if (meta) return meta.shortLabel;
   const diaMatch = lessonId.match(/^dia-bai-(\d+)$/);
   if (diaMatch) return `Bài ${diaMatch[1]}`;
+  const hoaMatch = lessonId.match(/^hoa-bai-(\d+)$/);
+  if (hoaMatch) return `Bài ${hoaMatch[1]}`;
   return lessonId;
 }
 
@@ -432,6 +640,13 @@ export const SOURCE_LABELS: Record<QuestionSource, string> = {
 export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   mcq: 'Trắc nghiệm 4 lựa chọn',
   true_false: 'Đúng / Sai',
+  short_answer: 'Trả lời ngắn',
+};
+
+export const SHORT_ANSWER_MODE_LABELS: Record<ShortAnswerMode, string> = {
+  calculation: 'Tính toán',
+  select_count: 'Đếm & nhận diện',
+  text: 'Kiến thức ngắn',
 };
 
 export const ALLOWED_QUESTION_COUNTS = [20, 50, 70, 100] as const;
@@ -487,6 +702,7 @@ export interface LessonQuestionCounts {
   total: number;
   mcq: number;
   trueFalse: number;
+  shortAnswer: number;
 }
 
 export interface KnowledgeLessonSummary {
@@ -572,7 +788,7 @@ export type FeedbackCategory =
   | 'ui_feature'
   | 'other';
 
-export type FeedbackSubject = 'lich-su-12' | 'dia-ly-12' | 'both' | 'none';
+export type FeedbackSubject = 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12' | 'both' | 'none';
 
 export type FeedbackStatus = 'new' | 'reviewing' | 'accepted' | 'resolved' | 'rejected';
 
@@ -597,6 +813,7 @@ export const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {
 export const FEEDBACK_SUBJECTS: readonly FeedbackSubject[] = [
   'lich-su-12',
   'dia-ly-12',
+  'hoa-hoc-12',
   'both',
   'none',
 ] as const;
@@ -604,7 +821,8 @@ export const FEEDBACK_SUBJECTS: readonly FeedbackSubject[] = [
 export const FEEDBACK_SUBJECT_LABELS: Record<FeedbackSubject, string> = {
   'lich-su-12': 'Lịch sử',
   'dia-ly-12': 'Địa lý',
-  both: 'Cả hai',
+  'hoa-hoc-12': 'Hóa học',
+  both: 'Nhiều môn / Tất cả',
   none: 'Không liên quan đến môn học',
 };
 
@@ -761,7 +979,7 @@ export interface AdminFeedbackListResponse {
 // ==================== NOTIFICATION CENTER ("HỆ THỐNG THÔNG BÁO") ====================
 
 export type NotificationPriority = 'normal' | 'important' | 'urgent';
-export type NotificationTarget = 'all' | 'lich-su-12' | 'dia-ly-12';
+export type NotificationTarget = 'all' | 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12';
 export type NotificationStatus = 'draft' | 'published';
 
 export const NOTIFICATION_PRIORITIES: readonly NotificationPriority[] = [
@@ -780,12 +998,14 @@ export const NOTIFICATION_TARGETS: readonly NotificationTarget[] = [
   'all',
   'lich-su-12',
   'dia-ly-12',
+  'hoa-hoc-12',
 ] as const;
 
 export const NOTIFICATION_TARGET_LABELS: Record<NotificationTarget, string> = {
   all: 'Tất cả học sinh',
   'lich-su-12': 'Học sinh sử dụng môn Lịch sử',
   'dia-ly-12': 'Học sinh sử dụng môn Địa lý',
+  'hoa-hoc-12': 'Học sinh sử dụng môn Hóa học',
 };
 
 export const NOTIFICATION_STATUSES: readonly NotificationStatus[] = [
@@ -862,4 +1082,167 @@ export interface AdminNotificationStats {
 export interface AdminNotificationsListResponse {
   items: AdminNotificationItem[];
   stats: AdminNotificationStats;
+}
+
+// ==================== CHEMISTRY STEP-BY-STEP ESSAYS ("TỰ LUẬN TỪNG BƯỚC") ====================
+
+export type EssayStepType = 'number' | 'coefficients' | 'text' | 'multi_select';
+export type EssayStatus = 'draft' | 'published';
+
+export interface EssayStepNumber {
+  id: string;
+  title: string;
+  promptMd: string;
+  type: 'number';
+  unit?: string;
+  roundingNote?: string;
+  formulaHint: string;
+  expectedNumber: number;
+  tolerance: number;
+  displayAnswer: string;
+  explanationMd: string;
+}
+
+export interface EssayStepCoefficients {
+  id: string;
+  title: string;
+  promptMd: string;
+  type: 'coefficients';
+  equationSegments: string[];
+  conditionLabel?: string;
+  formulaHint: string;
+  expectedCoefficients: number[];
+  alternateCoefficients?: number[][];
+  displayAnswer: string;
+  explanationMd: string;
+}
+
+export interface EssayStepText {
+  id: string;
+  title: string;
+  promptMd: string;
+  type: 'text';
+  placeholder?: string;
+  formulaHint: string;
+  acceptableAnswers: string[];
+  displayAnswer: string;
+  explanationMd: string;
+}
+
+export interface EssayStepMultiSelectOption {
+  id: string;
+  label: string;
+  isCorrect: boolean;
+  explanation: string;
+}
+
+export interface EssayStepMultiSelect {
+  id: string;
+  title: string;
+  promptMd: string;
+  type: 'multi_select';
+  formulaHint: string;
+  options: EssayStepMultiSelectOption[];
+  displayAnswer: string;
+  explanationMd: string;
+}
+
+export type EssayStep =
+  | EssayStepNumber
+  | EssayStepCoefficients
+  | EssayStepText
+  | EssayStepMultiSelect;
+
+export type ClientEssayStep =
+  | {
+      id: string;
+      title: string;
+      promptMd: string;
+      type: 'number';
+      unit?: string;
+      roundingNote?: string;
+      formulaHint: string;
+    }
+  | {
+      id: string;
+      title: string;
+      promptMd: string;
+      type: 'coefficients';
+      equationSegments: string[];
+      conditionLabel?: string;
+      formulaHint: string;
+    }
+  | {
+      id: string;
+      title: string;
+      promptMd: string;
+      type: 'text';
+      placeholder?: string;
+      formulaHint: string;
+    }
+  | {
+      id: string;
+      title: string;
+      promptMd: string;
+      type: 'multi_select';
+      formulaHint: string;
+      options: Array<{ id: string; label: string }>;
+    };
+
+export type EssayStepAnswer =
+  | { type: 'number'; value: string }
+  | { type: 'coefficients'; values: string[] }
+  | { type: 'text'; value: string }
+  | { type: 'multi_select'; selectedIds: string[] };
+
+export interface EssayStepCheckResult {
+  stepId: string;
+  isCorrect: boolean;
+  userAnswer: EssayStepAnswer;
+  displayAnswer: string;
+  explanationMd: string;
+  optionFeedback?: Array<{ id: string; isCorrect: boolean; explanation: string }>;
+  checkedAt: string;
+}
+
+export interface ChemistryEssaySummary {
+  id: string;
+  subject: SubjectId;
+  lesson: LessonId;
+  examRef: string;
+  title: string;
+  difficulty: DifficultyLevel;
+  sortOrder: number;
+  totalSteps: number;
+  completedSteps: number;
+  isCompleted: boolean;
+  revealedSolution: boolean;
+}
+
+export interface ChemistryEssayDetail extends ChemistryEssaySummary {
+  problemMd: string;
+  media: QuestionMediaItem[];
+  steps: ClientEssayStep[];
+  stepAnswers: Record<string, EssayStepAnswer>;
+  stepResults: Record<string, EssayStepCheckResult>;
+  fullSolutionMd: string | null; // null until revealedSolution === true
+  prevEssay: { id: string; title: string } | null;
+  nextEssay: { id: string; title: string } | null;
+}
+
+export interface AdminChemistryEssay {
+  id: string;
+  subject: SubjectId;
+  lesson: LessonId;
+  examRef: string;
+  title: string;
+  problemMd: string;
+  media: QuestionMediaItem[];
+  steps: EssayStep[];
+  fullSolutionMd: string;
+  difficulty: DifficultyLevel;
+  sortOrder: number;
+  status: EssayStatus;
+  createdAt: string;
+  updatedAt: string;
 }

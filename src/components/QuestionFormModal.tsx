@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   DIFFICULTY_LABELS,
@@ -12,6 +12,9 @@ import {
   type QuestionSource,
   type QuestionType,
   type ReviewStatus,
+  type ShortAnswerConfig,
+  type ShortAnswerMode,
+  type ShortAnswerSelectItemDetail,
   type StatementKey,
   type SubjectId,
   type TfAnswer,
@@ -29,6 +32,14 @@ interface QuestionFormModalProps {
 const MCQ_KEYS: McqOptionKey[] = ['A', 'B', 'C', 'D'];
 const STMT_KEYS: StatementKey[] = ['a', 'b', 'c', 'd'];
 
+function getDefaultLessonForSubject(subj: SubjectId): LessonId {
+  const list = getLessonsBySubject(subj);
+  if (list[0]) return list[0].id;
+  if (subj === 'dia-ly-12') return 'dia-lao-dong';
+  if (subj === 'hoa-hoc-12') return 'hoa-bai-1';
+  return 'bai-7';
+}
+
 export function QuestionFormModal({
   open,
   defaultSubject,
@@ -38,9 +49,7 @@ export function QuestionFormModal({
 }: QuestionFormModalProps) {
   const [id, setId] = useState('');
   const [subject, setSubject] = useState<SubjectId>(defaultSubject);
-  const [lesson, setLesson] = useState<LessonId>(
-    defaultSubject === 'dia-ly-12' ? 'dia-lao-dong' : 'bai-7',
-  );
+  const [lesson, setLesson] = useState<LessonId>(getDefaultLessonForSubject(defaultSubject));
   const [questionType, setQuestionType] = useState<QuestionType>('mcq');
   const [difficulty, setDifficulty] = useState<DifficultyLevel>('nhan_biet');
   const [source, setSource] = useState<QuestionSource>('de_cuong');
@@ -58,6 +67,24 @@ export function QuestionFormModal({
     c: true,
     d: false,
   });
+
+  // Short Answer states
+  const [shortMode, setShortMode] = useState<ShortAnswerMode>('calculation');
+  const [calcExpected, setCalcExpected] = useState('');
+  const [calcTolerance, setCalcTolerance] = useState('0.01');
+  const [calcUnit, setCalcUnit] = useState('');
+  const [calcRounding, setCalcRounding] = useState('');
+  const [calcDisplay, setCalcDisplay] = useState('');
+  const [selectPromptLabel, setSelectPromptLabel] = useState('');
+  const [selectFormat, setSelectFormat] = useState<'count' | 'sequence'>('count');
+  const [selectItems, setSelectItems] = useState<ShortAnswerSelectItemDetail[]>([
+    { id: '1', label: '', isCorrect: true, explanation: '' },
+    { id: '2', label: '', isCorrect: false, explanation: '' },
+  ]);
+  const [textAcceptable, setTextAcceptable] = useState('');
+  const [textDisplay, setTextDisplay] = useState('');
+  const [textPlaceholder, setTextPlaceholder] = useState('');
+
   const [explanation, setExplanation] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,12 +116,47 @@ export function QuestionFormModal({
           ? (editingQuestion.correctAnswer as TfAnswer)
           : { a: true, b: false, c: true, d: false },
       );
+
+      const cfg = editingQuestion.shortAnswerConfig;
+      if (cfg) {
+        setShortMode(cfg.mode);
+        if (cfg.mode === 'calculation') {
+          setCalcExpected(String(cfg.expectedNumber));
+          setCalcTolerance(String(cfg.tolerance));
+          setCalcUnit(cfg.unit ?? '');
+          setCalcRounding(cfg.roundingNote ?? '');
+          setCalcDisplay(cfg.displayAnswer);
+        } else if (cfg.mode === 'select_count') {
+          setSelectPromptLabel(cfg.promptLabel ?? '');
+          setSelectFormat(cfg.resultFormat ?? 'count');
+          setSelectItems(cfg.items.map((it) => ({ ...it })));
+        } else {
+          setTextAcceptable(cfg.acceptableAnswers.join('\n'));
+          setTextDisplay(cfg.displayAnswer);
+          setTextPlaceholder(cfg.placeholder ?? '');
+        }
+      } else {
+        setShortMode('calculation');
+        setCalcExpected('');
+        setCalcTolerance('0.01');
+        setCalcUnit('');
+        setCalcRounding('');
+        setCalcDisplay('');
+        setSelectPromptLabel('');
+        setSelectFormat('count');
+        setSelectItems([
+          { id: '1', label: '', isCorrect: true, explanation: '' },
+          { id: '2', label: '', isCorrect: false, explanation: '' },
+        ]);
+        setTextAcceptable('');
+        setTextDisplay('');
+        setTextPlaceholder('');
+      }
       setExplanation(editingQuestion.explanation);
     } else {
       setId('');
       setSubject(defaultSubject);
-      const defaultLessons = getLessonsBySubject(defaultSubject);
-      setLesson(defaultLessons[0]?.id ?? 'bai-7');
+      setLesson(getDefaultLessonForSubject(defaultSubject));
       setQuestionType('mcq');
       setDifficulty('nhan_biet');
       setSource('bo_sung');
@@ -107,6 +169,21 @@ export function QuestionFormModal({
       setMcqCorrect('A');
       setStatements({ a: '', b: '', c: '', d: '' });
       setTfCorrect({ a: true, b: false, c: true, d: false });
+      setShortMode('calculation');
+      setCalcExpected('');
+      setCalcTolerance('0.01');
+      setCalcUnit('');
+      setCalcRounding('');
+      setCalcDisplay('');
+      setSelectPromptLabel('');
+      setSelectFormat('count');
+      setSelectItems([
+        { id: '1', label: '', isCorrect: true, explanation: '' },
+        { id: '2', label: '', isCorrect: false, explanation: '' },
+      ]);
+      setTextAcceptable('');
+      setTextDisplay('');
+      setTextPlaceholder('');
       setExplanation('');
     }
   }, [defaultSubject, editingQuestion, open]);
@@ -120,8 +197,63 @@ export function QuestionFormModal({
     setSubject(nextSubject);
     const nextList = getLessonsBySubject(nextSubject);
     if (!nextList.some((l) => l.id === lesson)) {
-      setLesson(nextList[0]?.id ?? (nextSubject === 'dia-ly-12' ? 'dia-tu-nhien' : 'bai-7'));
+      setLesson(getDefaultLessonForSubject(nextSubject));
     }
+  }
+
+  function buildShortAnswerConfigPayload(): ShortAnswerConfig | null {
+    if (questionType !== 'short_answer') return null;
+    if (shortMode === 'calculation') {
+      const expectedNumber = Number.parseFloat(calcExpected.replace(',', '.'));
+      const tolerance = Number.parseFloat(calcTolerance.replace(',', '.'));
+      if (!Number.isFinite(expectedNumber)) {
+        throw new Error('Giá trị đáp án số không hợp lệ.');
+      }
+      return {
+        mode: 'calculation',
+        expectedNumber,
+        tolerance: Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 0.01,
+        ...(calcUnit.trim() ? { unit: calcUnit.trim() } : {}),
+        ...(calcRounding.trim() ? { roundingNote: calcRounding.trim() } : {}),
+        displayAnswer: calcDisplay.trim() || calcExpected.trim(),
+      };
+    }
+    if (shortMode === 'select_count') {
+      const cleanItems = selectItems
+        .map((it, idx) => ({
+          id: it.id.trim() || String(idx + 1),
+          label: it.label.trim(),
+          isCorrect: Boolean(it.isCorrect),
+          explanation: it.explanation.trim(),
+        }))
+        .filter((it) => it.label.length > 0);
+      if (cleanItems.length < 2) {
+        throw new Error('Câu đếm & nhận diện cần ít nhất 2 mục có nội dung.');
+      }
+      if (cleanItems.some((it) => it.explanation.length < 2)) {
+        throw new Error('Mỗi mục lựa chọn cần có giải thích riêng (ít nhất 2 kí tự).');
+      }
+      return {
+        mode: 'select_count',
+        ...(selectPromptLabel.trim() ? { promptLabel: selectPromptLabel.trim() } : {}),
+        resultFormat: selectFormat,
+        items: cleanItems,
+      };
+    }
+    const acceptable = textAcceptable
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (acceptable.length === 0) {
+      throw new Error('Cần ít nhất 1 đáp án chấp nhận (mỗi dòng 1 cách viết).');
+    }
+    return {
+      mode: 'text',
+      acceptableAnswers: acceptable,
+      displayAnswer: textDisplay.trim() || acceptable[0],
+      ...(textPlaceholder.trim() ? { placeholder: textPlaceholder.trim() } : {}),
+      caseSensitive: false,
+    };
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -129,6 +261,16 @@ export function QuestionFormModal({
     setError(null);
     setSaving(true);
     try {
+      const shortAnswerConfig = buildShortAnswerConfigPayload();
+      const derivedCorrect =
+        questionType === 'mcq'
+          ? mcqCorrect
+          : questionType === 'true_false'
+            ? tfCorrect
+            : shortAnswerConfig?.mode === 'select_count'
+              ? shortAnswerConfig.items.filter((i) => i.isCorrect).map((i) => i.id)
+              : (shortAnswerConfig?.displayAnswer ?? '');
+
       const payload: Record<string, unknown> = {
         ...(id.trim() ? { id: id.trim() } : {}),
         subject,
@@ -138,7 +280,9 @@ export function QuestionFormModal({
         passage: passage.trim() || null,
         options: questionType === 'mcq' ? options : null,
         statements: questionType === 'true_false' ? statements : null,
-        correctAnswer: questionType === 'mcq' ? mcqCorrect : tfCorrect,
+        shortAnswerConfig,
+        media: editingQuestion?.media ?? null,
+        correctAnswer: derivedCorrect,
         explanation: explanation.trim(),
         difficulty,
         source,
@@ -149,7 +293,11 @@ export function QuestionFormModal({
       await onSave(payload, editingQuestion ? editingQuestion.id : null);
       onClose();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Không thể lưu câu hỏi. Vui lòng kiểm tra.');
+      setError(
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : 'Không thể lưu câu hỏi. Vui lòng kiểm tra.',
+      );
     } finally {
       setSaving(false);
     }
@@ -204,7 +352,13 @@ export function QuestionFormModal({
                 value={id}
                 disabled={Boolean(editingQuestion)}
                 onChange={(e) => setId(e.target.value)}
-                placeholder={subject === 'dia-ly-12' ? 'VD: DL12-TN-001' : 'VD: LS12-B10-021'}
+                placeholder={
+                  subject === 'dia-ly-12'
+                    ? 'VD: DL12-TN-001'
+                    : subject === 'hoa-hoc-12'
+                      ? 'VD: HH12-B1-001'
+                      : 'VD: LS12-B10-021'
+                }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
               />
             </div>
@@ -236,6 +390,7 @@ export function QuestionFormModal({
               >
                 <option value="mcq">Trắc nghiệm 4 lựa chọn</option>
                 <option value="true_false">Đúng / Sai (4 ý a, b, c, d)</option>
+                <option value="short_answer">Trả lời ngắn</option>
               </select>
             </div>
 
@@ -291,14 +446,18 @@ export function QuestionFormModal({
               placeholder={
                 subject === 'dia-ly-12'
                   ? 'VD: Đề cương Địa lý 12 THPT Thái Phiên hoặc SGK Địa lí 12'
-                  : 'VD: Đề cương Lịch sử 12 THPT Thái Phiên hoặc SGK KNTT Bài 10'
+                  : subject === 'hoa-hoc-12'
+                    ? 'VD: Đề MH CK1 Hóa 12 – Đề 1 – Phần I – Câu 1'
+                    : 'VD: Đề cương Lịch sử 12 THPT Thái Phiên hoặc SGK KNTT Bài 10'
               }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700">Nội dung câu hỏi *</label>
+            <label className="block text-xs font-semibold text-slate-700">
+              Nội dung câu hỏi * (hỗ trợ KaTeX $...$)
+            </label>
             <textarea
               rows={3}
               required
@@ -313,7 +472,7 @@ export function QuestionFormModal({
               Đoạn tư liệu / bảng số liệu (tùy chọn)
             </label>
             <textarea
-              rows={3}
+              rows={2}
               value={passage}
               onChange={(e) => setPassage(e.target.value)}
               placeholder="Dán đoạn tư liệu ngắn nếu có..."
@@ -321,7 +480,7 @@ export function QuestionFormModal({
             />
           </div>
 
-          {questionType === 'mcq' ? (
+          {questionType === 'mcq' && (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-slate-800">
@@ -359,7 +518,9 @@ export function QuestionFormModal({
                 </div>
               ))}
             </div>
-          ) : (
+          )}
+
+          {questionType === 'true_false' && (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
               <span className="block text-xs font-semibold text-slate-800">
                 Bốn nhận định a, b, c, d & đáp án Đúng/Sai từng ý
@@ -404,9 +565,246 @@ export function QuestionFormModal({
             </div>
           )}
 
+          {questionType === 'short_answer' && (
+            <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">Cấu hình Trả lời ngắn</span>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+                  {(
+                    [
+                      { id: 'calculation', label: 'A. Tính toán' },
+                      { id: 'select_count', label: 'B. Đếm & nhận diện' },
+                      { id: 'text', label: 'C. Kiến thức ngắn' },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setShortMode(m.id)}
+                      className={`rounded-md px-2.5 py-1 ${
+                        shortMode === m.id ? 'bg-accent text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {shortMode === 'calculation' && (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Giá trị số đúng *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={calcExpected}
+                      onChange={(e) => setCalcExpected(e.target.value)}
+                      placeholder="VD: 1.56"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Sai số cho phép (tolerance)
+                    </label>
+                    <input
+                      type="text"
+                      value={calcTolerance}
+                      onChange={(e) => setCalcTolerance(e.target.value)}
+                      placeholder="VD: 0.01"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">Đơn vị</label>
+                    <input
+                      type="text"
+                      value={calcUnit}
+                      onChange={(e) => setCalcUnit(e.target.value)}
+                      placeholder="VD: g, kg, V, %"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Đáp án hiển thị
+                    </label>
+                    <input
+                      type="text"
+                      value={calcDisplay}
+                      onChange={(e) => setCalcDisplay(e.target.value)}
+                      placeholder="VD: 1,56"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      Ghi chú làm tròn
+                    </label>
+                    <input
+                      type="text"
+                      value={calcRounding}
+                      onChange={(e) => setCalcRounding(e.target.value)}
+                      placeholder="VD: Làm tròn kết quả đến hàng phần trăm"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {shortMode === 'select_count' && (
+                <div className="space-y-2.5">
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={selectPromptLabel}
+                      onChange={(e) => setSelectPromptLabel(e.target.value)}
+                      placeholder="Hướng dẫn chọn (VD: Chọn tất cả chất phản ứng với NaOH)"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs sm:col-span-2"
+                    />
+                    <select
+                      value={selectFormat}
+                      onChange={(e) => setSelectFormat(e.target.value as 'count' | 'sequence')}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="count">Đếm số lượng</option>
+                      <option value="sequence">Dãy mã số (123...)</option>
+                    </select>
+                  </div>
+
+                  {selectItems.map((it, idx) => (
+                    <div
+                      key={idx}
+                      className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={it.id}
+                          onChange={(e) =>
+                            setSelectItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, id: e.target.value } : row)),
+                            )
+                          }
+                          placeholder="Mã"
+                          className="w-14 rounded border border-slate-300 px-2 py-1 text-xs"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={it.label}
+                          onChange={(e) =>
+                            setSelectItems((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, label: e.target.value } : row,
+                              ),
+                            )
+                          }
+                          placeholder="Tên chất / nhận định..."
+                          className="min-w-0 flex-1 rounded border border-slate-300 px-2.5 py-1 text-xs"
+                        />
+                        <label className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={it.isCorrect}
+                            onChange={(e) =>
+                              setSelectItems((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, isCorrect: e.target.checked } : row,
+                                ),
+                              )
+                            }
+                          />
+                          Đúng
+                        </label>
+                        {selectItems.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectItems((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="rounded p-1 text-red-600 hover:bg-red-50"
+                            aria-label="Xóa mục"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={it.explanation}
+                        onChange={(e) =>
+                          setSelectItems((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, explanation: e.target.value } : row,
+                            ),
+                          )
+                        }
+                        placeholder="Giải thích riêng cho mục này (vì sao thỏa mãn / không thỏa mãn)..."
+                        className="w-full rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs"
+                      />
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectItems((prev) => [
+                        ...prev,
+                        { id: String(prev.length + 1), label: '', isCorrect: false, explanation: '' },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Thêm mục lựa chọn
+                  </button>
+                </div>
+              )}
+
+              {shortMode === 'text' && (
+                <div className="space-y-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700">
+                      Các đáp án chấp nhận (mỗi dòng 1 cách viết tương đương) *
+                    </label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={textAcceptable}
+                      onChange={(e) => setTextAcceptable(e.target.value)}
+                      placeholder={'CH5N\nCH3NH2\nmethylamine'}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={textDisplay}
+                      onChange={(e) => setTextDisplay(e.target.value)}
+                      placeholder="Đáp án hiển thị (VD: $\text{CH}_3\text{NH}_2$)"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={textPlaceholder}
+                      onChange={(e) => setTextPlaceholder(e.target.value)}
+                      placeholder="Gợi ý ô nhập (placeholder)"
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-slate-700">
-              Giải thích đáp án *
+              Giải thích đáp án * (hỗ trợ KaTeX $...$)
             </label>
             <textarea
               rows={3}

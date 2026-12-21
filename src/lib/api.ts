@@ -1,5 +1,6 @@
 import type {
   ActiveAttemptResponse,
+  AdminChemistryEssay,
   AdminFeedbackListResponse,
   AdminFeedbackStats,
   AdminKnowledgeLesson,
@@ -10,7 +11,12 @@ import type {
   AnswerQuestionResponse,
   AnswersMap,
   AttemptSummary,
+  ChemistryEssayDetail,
+  ChemistryEssaySummary,
   DifficultyLevel,
+  EssayStatus,
+  EssayStepAnswer,
+  EssayStepCheckResult,
   FeedbackCategory,
   FeedbackItem,
   FeedbackStatus,
@@ -26,6 +32,7 @@ import type {
   LeaderboardEntry,
   LeaderboardPeriod,
   LessonId,
+  LessonQuestionCounts,
   NotificationPriority,
   NotificationStatus,
   NotificationTarget,
@@ -86,6 +93,7 @@ export interface SessionResponse {
   approvedQuestionCount: number;
   subjectCounts: SubjectCounts;
   knowledgeCounts: SubjectCounts;
+  essayCounts?: SubjectCounts;
   scoringConfig: ScoringConfig;
 }
 
@@ -101,6 +109,7 @@ export interface MyAttemptsResponse {
   recentAttempts: AttemptSummary[];
   approvedQuestionCount: number;
   subjectCounts: SubjectCounts;
+  subjectTypeCounts?: Record<SubjectId, LessonQuestionCounts>;
   scoringConfig: ScoringConfig;
 }
 
@@ -117,8 +126,12 @@ export interface BankStats {
   needsReviewTotal: number;
   approvedMcq: number;
   approvedTrueFalse: number;
+  approvedShortAnswer?: number;
   subjectCounts: SubjectCounts;
-  byLesson: Record<string, { approved: number; mcq: number; trueFalse: number; needsReview: number }>;
+  byLesson: Record<
+    string,
+    { approved: number; mcq: number; trueFalse: number; shortAnswer?: number; needsReview: number }
+  >;
   byDifficulty: Record<DifficultyLevel, number>;
   bySource: Record<QuestionSource, number>;
 }
@@ -606,4 +619,78 @@ export const api = {
       `/api/admin/notifications/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
+
+  // Student Step-by-Step Essays (Chemistry 12)
+  listEssays: (params?: { subject?: SubjectId; lesson?: LessonId | 'all' }) => {
+    const qs = new URLSearchParams();
+    if (params?.subject) qs.set('subject', params.subject);
+    if (params?.lesson && params.lesson !== 'all') qs.set('lesson', params.lesson);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{
+      subject: SubjectId;
+      essays: ChemistryEssaySummary[];
+      stats: { totalEssays: number; completedEssays: number };
+    }>(`/api/essays${suffix}`);
+  },
+
+  getEssayDetail: (essayId: string) =>
+    requestJson<{ essay: ChemistryEssayDetail }>(`/api/essays/${encodeURIComponent(essayId)}`),
+
+  checkEssayStep: (essayId: string, stepId: string, answer: EssayStepAnswer) =>
+    requestJson<{
+      result: EssayStepCheckResult;
+      completedSteps: number;
+      totalSteps: number;
+      isCompleted: boolean;
+    }>(`/api/essays/${encodeURIComponent(essayId)}/check-step`, {
+      method: 'POST',
+      body: JSON.stringify({ stepId, answer }),
+    }),
+
+  revealEssaySolution: (essayId: string) =>
+    requestJson<{
+      fullSolutionMd: string;
+      stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }>;
+    }>(`/api/essays/${encodeURIComponent(essayId)}/reveal-solution`, { method: 'POST' }),
+
+  resetEssayProgress: (essayId: string) =>
+    requestJson<{ ok: true }>(`/api/essays/${encodeURIComponent(essayId)}/reset`, {
+      method: 'POST',
+    }),
+
+  // Admin Step-by-Step Essays Management
+  getAdminEssays: (params?: {
+    subject?: SubjectId | 'all';
+    lesson?: LessonId | 'all';
+    status?: EssayStatus | 'all';
+    search?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.subject && params.subject !== 'all') qs.set('subject', params.subject);
+    if (params?.lesson && params.lesson !== 'all') qs.set('lesson', params.lesson);
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.search && params.search.trim()) qs.set('search', params.search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<{
+      essays: AdminChemistryEssay[];
+      stats: { total: number; published: number; draft: number };
+    }>(`/api/admin/essays${suffix}`);
+  },
+
+  createAdminEssay: (payload: Record<string, unknown>) =>
+    requestJson<{ essay: AdminChemistryEssay }>('/api/admin/essays', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminEssay: (id: string, payload: Record<string, unknown>) =>
+    requestJson<{ essay: AdminChemistryEssay }>(`/api/admin/essays/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAdminEssay: (id: string) =>
+    requestJson<{ ok: true }>(`/api/admin/essays/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };

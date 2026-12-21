@@ -4,7 +4,9 @@ import {
   Bell,
   BookOpen,
   CheckCircle2,
+  ClipboardList,
   Download,
+  EyeOff,
   Lock,
   LogOut,
   MessageSquareText,
@@ -26,6 +28,7 @@ import {
   getLessonsBySubject,
   getLessonShortLabel,
   QUESTION_TYPE_LABELS,
+  SHORT_ANSWER_MODE_LABELS,
   SOURCE_LABELS,
   SUBJECT_MAP,
   type AdminFeedbackStats,
@@ -43,9 +46,11 @@ import {
   type SubjectId,
   type TfAnswer,
 } from '@shared/types';
+import { AdminEssaysSection } from '../components/AdminEssaysSection';
 import { AdminFeedbackSection } from '../components/AdminFeedbackSection';
 import { AdminKnowledgeSection } from '../components/AdminKnowledgeSection';
 import { AdminNotificationsSection } from '../components/AdminNotificationsSection';
+import { ChemText, formatCalculationDisplay } from '../components/ChemTextRenderer';
 import { ImportQuestionsModal } from '../components/ImportQuestionsModal';
 import { QuestionFormModal } from '../components/QuestionFormModal';
 import { api, ApiError, type BankStats } from '../lib/api';
@@ -53,6 +58,7 @@ import { formatDateTime, formatDuration, formatScore } from '../lib/format';
 
 const MCQ_KEYS: McqOptionKey[] = ['A', 'B', 'C', 'D'];
 const STMT_KEYS: StatementKey[] = ['a', 'b', 'c', 'd'];
+const BANK_PAGE_SIZE = 25;
 
 type DeleteLeaderboardConfirm =
   | { kind: 'attempt'; entry: LeaderboardEntry }
@@ -66,7 +72,7 @@ export function AdminPage() {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
-    'bank' | 'knowledge' | 'leaderboard' | 'feedback' | 'notifications' | 'settings'
+    'bank' | 'essays' | 'knowledge' | 'leaderboard' | 'feedback' | 'notifications' | 'settings'
   >('bank');
   const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -93,6 +99,7 @@ export function AdminPage() {
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [bankPage, setBankPage] = useState(1);
 
   // Leaderboard management state
   const [lbSubjectFilter, setLbSubjectFilter] = useState<SubjectId | 'all'>('all');
@@ -139,6 +146,7 @@ export function AdminPage() {
         search: searchQuery,
       });
       setQuestions(res.questions);
+      setBankPage(1);
       setStats(res.stats);
       setUsage(res.usage);
     } catch (err) {
@@ -275,6 +283,21 @@ export function AdminPage() {
       await loadQuestions();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Không thể duyệt câu hỏi.');
+    }
+  }
+
+  async function handleQuickHide(q: Question) {
+    setErrorMsg(null);
+    try {
+      await api.updateQuestion(q.id, {
+        ...q,
+        reviewStatus: 'needs_review',
+        reviewNote: q.reviewNote ?? 'Quản trị viên tạm ẩn khỏi phiên luyện tập',
+      });
+      setNotice(`Đã tạm ẩn câu hỏi ${q.id} khỏi phiên luyện tập học sinh.`);
+      await loadQuestions();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Không thể ẩn câu hỏi.');
     }
   }
 
@@ -428,8 +451,7 @@ export function AdminPage() {
   );
   const speedWarning = scoringConfig.speedBonusMax >= smallestStep;
   const activeSubjectLessons = getLessonsBySubject(subjectFilter);
-  const modalDefaultSubject: SubjectId =
-    subjectFilter === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+  const modalDefaultSubject: SubjectId = subjectFilter === 'all' ? 'lich-su-12' : subjectFilter;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-12">
@@ -475,6 +497,22 @@ export function AdminPage() {
               }`}
             >
               Ngân hàng câu hỏi
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                setErrorMsg(null);
+                setActiveTab('essays');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
+                activeTab === 'essays'
+                  ? 'bg-accent text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ClipboardList className="h-4 w-4" />
+              Tự luận Hóa 12
             </button>
             <button
               type="button"
@@ -590,6 +628,14 @@ export function AdminPage() {
           </div>
         )}
 
+        {activeTab === 'essays' && (
+          <AdminEssaysSection
+            onNotice={setNotice}
+            onError={setErrorMsg}
+            onUnauthorized={handleAdminUnauthorized}
+          />
+        )}
+
         {activeTab === 'knowledge' && (
           <AdminKnowledgeSection onNotice={setNotice} onError={setErrorMsg} />
         )}
@@ -617,14 +663,16 @@ export function AdminPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-xs font-semibold text-slate-500">Môn học:</span>
-                {(['lich-su-12', 'dia-ly-12', 'all'] as const).map((subj) => {
+                {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'all'] as const).map((subj) => {
                   const countLabel =
                     subj === 'all'
                       ? stats
-                        ? stats.subjectCounts['lich-su-12'] + stats.subjectCounts['dia-ly-12']
+                        ? stats.subjectCounts['lich-su-12'] +
+                          stats.subjectCounts['dia-ly-12'] +
+                          (stats.subjectCounts['hoa-hoc-12'] ?? 0)
                         : ''
                       : stats
-                        ? stats.subjectCounts[subj]
+                        ? (stats.subjectCounts[subj] ?? 0)
                         : '';
                   return (
                     <button
@@ -652,7 +700,7 @@ export function AdminPage() {
 
             {stats && (
               <section className="space-y-3">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
                     <p className="text-xs text-slate-500">Câu hỏi đã duyệt</p>
                     <p className="mt-1 text-2xl font-bold text-slate-900">{stats.approvedTotal}</p>
@@ -669,7 +717,13 @@ export function AdminPage() {
                     <p className="mt-1 text-2xl font-bold text-accent">{stats.approvedTrueFalse}</p>
                   </div>
                   <div className="rounded-xl border border-slate-200 bg-white p-4">
-                    <p className="text-xs text-slate-500">Hàng đợi cần kiểm tra</p>
+                    <p className="text-xs text-slate-500">Trả lời ngắn</p>
+                    <p className="mt-1 text-2xl font-bold text-emerald-700">
+                      {stats.approvedShortAnswer ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 bg-white p-4">
+                    <p className="text-xs text-slate-500">Tạm ẩn / Cần kiểm tra</p>
                     <p className="mt-1 text-2xl font-bold text-amber-700">
                       {stats.needsReviewTotal}
                     </p>
@@ -688,6 +742,7 @@ export function AdminPage() {
                           approved: 0,
                           mcq: 0,
                           trueFalse: 0,
+                          shortAnswer: 0,
                           needsReview: 0,
                         };
                         return (
@@ -715,6 +770,7 @@ export function AdminPage() {
                             </div>
                             <p className="mt-1 text-[11px] text-slate-500">
                               TN: {info.mcq} · Đ/S: {info.trueFalse}
+                              {(info.shortAnswer ?? 0) > 0 ? ` · TLN: ${info.shortAnswer}` : ''}
                             </p>
                           </button>
                         );
@@ -799,6 +855,7 @@ export function AdminPage() {
                   <option value="all">Tất cả loại câu</option>
                   <option value="mcq">Trắc nghiệm 4 lựa chọn</option>
                   <option value="true_false">Đúng / Sai</option>
+                  <option value="short_answer">Trả lời ngắn</option>
                 </select>
 
                 <select
@@ -825,9 +882,20 @@ export function AdminPage() {
                 </select>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between text-xs text-slate-500">
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
                   Đang hiển thị <strong>{questions.length}</strong> câu hỏi
+                  {questions.length > BANK_PAGE_SIZE && (
+                    <>
+                      {' '}
+                      (trang{' '}
+                      <strong>
+                        {Math.min(bankPage, Math.ceil(questions.length / BANK_PAGE_SIZE))}/
+                        {Math.ceil(questions.length / BANK_PAGE_SIZE)}
+                      </strong>
+                      )
+                    </>
+                  )}
                 </span>
                 <select
                   aria-label="Lọc theo nguồn"
@@ -864,7 +932,15 @@ export function AdminPage() {
                   )}
                 </div>
               ) : (
-                questions.map((q) => (
+                questions
+                  .slice(
+                    (Math.min(bankPage, Math.max(1, Math.ceil(questions.length / BANK_PAGE_SIZE))) -
+                      1) *
+                      BANK_PAGE_SIZE,
+                    Math.min(bankPage, Math.max(1, Math.ceil(questions.length / BANK_PAGE_SIZE))) *
+                      BANK_PAGE_SIZE,
+                  )
+                  .map((q) => (
                   <article
                     key={q.id}
                     className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5"
@@ -899,14 +975,23 @@ export function AdminPage() {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {q.reviewStatus === 'needs_review' && (
+                        {q.reviewStatus === 'needs_review' ? (
                           <button
                             type="button"
                             onClick={() => handleQuickApprove(q)}
                             className="inline-flex items-center gap-1 rounded-lg border border-green-300 bg-green-50 px-2.5 py-1.5 text-xs font-semibold text-green-800 hover:bg-green-100"
                           >
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            Duyệt
+                            Duyệt / Hiện
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleQuickHide(q)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            <EyeOff className="h-3.5 w-3.5" />
+                            Ẩn
                           </button>
                         )}
                         <button
@@ -957,14 +1042,27 @@ export function AdminPage() {
                       </div>
                     )}
 
-                    <p className="mt-3 whitespace-pre-line text-sm font-semibold text-slate-900">
-                      {q.questionText}
+                    <p className="mt-3 text-sm font-semibold text-slate-900">
+                      <ChemText text={q.questionText} />
                     </p>
 
                     {q.passage && (
                       <blockquote className="mt-2 rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                        {q.passage}
+                        <ChemText text={q.passage} />
                       </blockquote>
+                    )}
+
+                    {q.media && q.media.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {q.media.map((m, idx) => (
+                          <img
+                            key={idx}
+                            src={m.url}
+                            alt={m.alt}
+                            className="max-h-36 rounded-lg border border-slate-200 bg-white p-1"
+                          />
+                        ))}
+                      </div>
                     )}
 
                     {q.questionType === 'mcq' && q.options && (
@@ -980,7 +1078,7 @@ export function AdminPage() {
                                   : 'border-slate-200 bg-white text-slate-700'
                               }`}
                             >
-                              <strong>{k}.</strong> {q.options![k]}
+                              <strong>{k}.</strong> <ChemText text={q.options![k]} />
                             </div>
                           );
                         })}
@@ -997,7 +1095,7 @@ export function AdminPage() {
                               className="flex items-start justify-between gap-2 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs"
                             >
                               <span>
-                                <strong>{k})</strong> {q.statements![k]}
+                                <strong>{k})</strong> <ChemText text={q.statements![k]} />
                               </span>
                               <span
                                 className={`shrink-0 rounded px-1.5 py-0.5 font-semibold ${
@@ -1014,8 +1112,62 @@ export function AdminPage() {
                       </div>
                     )}
 
+                    {q.questionType === 'short_answer' && q.shortAnswerConfig && (
+                      <div className="mt-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 text-xs">
+                        <p className="font-semibold text-emerald-900">
+                          Chế độ: {SHORT_ANSWER_MODE_LABELS[q.shortAnswerConfig.mode]}
+                          {q.shortAnswerConfig.mode === 'calculation' && (
+                            <>
+                              {' '}
+                              · Đáp án:{' '}
+                              <strong>
+                                {formatCalculationDisplay(
+                                  q.shortAnswerConfig.displayAnswer,
+                                  q.shortAnswerConfig.unit,
+                                )}
+                              </strong>{' '}
+                              (±{q.shortAnswerConfig.tolerance})
+                            </>
+                          )}
+                          {q.shortAnswerConfig.mode === 'text' && (
+                            <>
+                              {' '}
+                              · Đáp án:{' '}
+                              <ChemText
+                                text={q.shortAnswerConfig.displayAnswer}
+                                preserveLineBreaks={false}
+                              />
+                            </>
+                          )}
+                        </p>
+                        {q.shortAnswerConfig.mode === 'select_count' && (
+                          <div className="mt-2 space-y-1">
+                            {q.shortAnswerConfig.items.map((it) => (
+                              <div
+                                key={it.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-2.5 py-1"
+                              >
+                                <span>
+                                  <strong>{it.id}.</strong> <ChemText text={it.label} />
+                                </span>
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-semibold ${
+                                    it.isCorrect
+                                      ? 'bg-green-100 text-green-800'
+                                      : 'bg-slate-100 text-slate-600'
+                                  }`}
+                                >
+                                  {it.isCorrect ? 'Thỏa mãn' : 'Không thỏa mãn'}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                      <strong>Lời giải:</strong> {q.explanation}
+                      <strong>Lời giải:</strong> <ChemText text={q.explanation} />
                       <span className="mt-1 block text-[11px] text-slate-500">
                         Tham chiếu: {q.sourceRef}
                       </span>
@@ -1023,6 +1175,47 @@ export function AdminPage() {
                   </article>
                 ))
               )}
+
+              {questions.length > BANK_PAGE_SIZE && (() => {
+                const totalPages = Math.ceil(questions.length / BANK_PAGE_SIZE);
+                const safePage = Math.min(bankPage, totalPages);
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+                    <span className="text-slate-600">
+                      Hiển thị câu {(safePage - 1) * BANK_PAGE_SIZE + 1}–
+                      {Math.min(safePage * BANK_PAGE_SIZE, questions.length)} trên tổng{' '}
+                      <strong>{questions.length}</strong> câu
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => {
+                          setBankPage(safePage - 1);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Trang trước
+                      </button>
+                      <span className="px-2 font-semibold text-slate-700">
+                        {safePage} / {totalPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => {
+                          setBankPage(safePage + 1);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                      >
+                        Trang sau
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
           </div>
         )}
@@ -1043,7 +1236,7 @@ export function AdminPage() {
                 </div>
 
                 <div className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
-                  {(['all', 'lich-su-12', 'dia-ly-12'] as const).map((subj) => (
+                  {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'] as const).map((subj) => (
                     <button
                       key={subj}
                       type="button"

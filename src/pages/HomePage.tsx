@@ -2,6 +2,8 @@ import {
   BookMarked,
   BookOpen,
   ChevronRight,
+  ClipboardList,
+  FlaskConical,
   Globe2,
   MessageSquarePlus,
   Play,
@@ -15,6 +17,8 @@ import {
   SUBJECT_MAP,
   SUBJECTS,
   type AttemptSummary,
+  type LessonQuestionCounts,
+  type QuestionTypeFilter,
   type SubjectCounts,
   type SubjectId,
 } from '@shared/types';
@@ -29,6 +33,7 @@ export function HomePage() {
     player,
     subjectCounts: initialCounts,
     knowledgeCounts,
+    essayCounts,
     scoringConfig,
     refreshSession,
   } = useSession();
@@ -37,6 +42,9 @@ export function HomePage() {
   const [activeAttempt, setActiveAttempt] = useState<AttemptSummary | null>(null);
   const [recentAttempts, setRecentAttempts] = useState<AttemptSummary[]>([]);
   const [counts, setCounts] = useState<SubjectCounts>(initialCounts);
+  const [subjectTypeCounts, setSubjectTypeCounts] = useState<
+    Partial<Record<SubjectId, LessonQuestionCounts>>
+  >({});
   const [historyFilter, setHistoryFilter] = useState<SubjectId | 'all'>('all');
   const [loadingList, setLoadingList] = useState(true);
 
@@ -53,6 +61,9 @@ export function HomePage() {
       setActiveAttempt(data.activeAttempt);
       setRecentAttempts(data.recentAttempts);
       setCounts(data.subjectCounts);
+      if (data.subjectTypeCounts) {
+        setSubjectTypeCounts(data.subjectTypeCounts);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         await refreshSession();
@@ -73,11 +84,15 @@ export function HomePage() {
     setModalOpen(true);
   }
 
-  async function handleStartQuiz(count: number) {
+  async function handleStartQuiz(count: number, questionType?: QuestionTypeFilter) {
     setCreating(true);
     setCreateError(null);
     try {
-      const created = await api.createAttempt(selectedSubject, count);
+      const created = await api.createAttempt(
+        selectedSubject,
+        count,
+        questionType && questionType !== 'all' ? { questionType } : undefined,
+      );
       setModalOpen(false);
       navigate(`/quiz/${created.attemptId}`, { state: { initialAttempt: created } });
     } catch (err) {
@@ -107,7 +122,7 @@ export function HomePage() {
     <div className="flex min-h-screen flex-col bg-slate-50">
       <Header />
 
-      <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:py-10">
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:py-10">
         <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-8">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-accent">
@@ -153,11 +168,17 @@ export function HomePage() {
           <h2 id="subjects-heading" className="mb-3 text-base font-bold text-slate-900 sm:text-lg">
             Chọn môn học ôn tập
           </h2>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {SUBJECTS.map((subj) => {
               const qCount = counts[subj.id] ?? 0;
               const kCount = knowledgeCounts[subj.id] ?? 0;
-              const Icon = subj.id === 'dia-ly-12' ? Globe2 : BookOpen;
+              const eCount = essayCounts[subj.id] ?? 0;
+              const Icon =
+                subj.id === 'dia-ly-12'
+                  ? Globe2
+                  : subj.id === 'hoa-hoc-12'
+                    ? FlaskConical
+                    : BookOpen;
               const isReady = qCount > 0;
               return (
                 <article
@@ -166,12 +187,12 @@ export function HomePage() {
                 >
                   <div>
                     <div className="flex items-start justify-between gap-3">
-                      <div className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-accent">
+                      <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-accent">
                         <Icon className="h-5 w-5" />
                       </div>
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
                         <span
-                          className={`rounded-md px-2.5 py-1 text-xs font-semibold ${
+                          className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
                             isReady
                               ? 'bg-green-50 text-green-800'
                               : 'bg-slate-100 text-slate-600'
@@ -180,8 +201,13 @@ export function HomePage() {
                           {isReady ? `${qCount} câu hỏi` : 'Chưa có câu hỏi'}
                         </span>
                         {kCount > 0 && (
-                          <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-accent">
-                            {kCount} bài lý thuyết
+                          <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-semibold text-accent">
+                            {kCount} lý thuyết
+                          </span>
+                        )}
+                        {eCount > 0 && (
+                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                            {eCount} tự luận
                           </span>
                         )}
                       </div>
@@ -191,15 +217,15 @@ export function HomePage() {
                     <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
                       {isReady
                         ? subj.description
-                        : 'Cấu trúc ngân hàng môn Địa lí đã sẵn sàng. Giáo viên có thể thêm hoặc nhập dữ liệu câu hỏi chính thức trong trang Quản trị.'}
+                        : `Cấu trúc ngân hàng môn ${subj.name} đã sẵn sàng. Giáo viên có thể thêm hoặc nhập dữ liệu câu hỏi chính thức trong trang Quản trị.`}
                     </p>
                   </div>
 
-                  <div className="mt-5 flex flex-wrap items-center gap-2">
+                  <div className="mt-5 space-y-2">
                     <button
                       type="button"
                       onClick={() => openSubjectModal(subj.id)}
-                      className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold ${
+                      className={`inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold ${
                         isReady
                           ? 'bg-accent text-white hover:bg-accent-hover'
                           : 'border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -208,19 +234,30 @@ export function HomePage() {
                       <Play className="h-4 w-4" />
                       {isReady ? 'Bắt đầu ôn tập' : 'Xem trạng thái'}
                     </button>
-                    <Link
-                      to={`/knowledge?subject=${subj.id}`}
-                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:border-accent hover:text-accent"
-                    >
-                      <BookMarked className="h-3.5 w-3.5" />
-                      Kiến thức
-                    </Link>
-                    <Link
-                      to={`/leaderboard?subject=${subj.id}`}
-                      className="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      BXH
-                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {eCount > 0 && (
+                        <Link
+                          to="/essays"
+                          className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/70"
+                        >
+                          <ClipboardList className="h-3.5 w-3.5" />
+                          Tự luận
+                        </Link>
+                      )}
+                      <Link
+                        to={`/knowledge?subject=${subj.id}`}
+                        className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-accent hover:text-accent"
+                      >
+                        <BookMarked className="h-3.5 w-3.5" />
+                        Kiến thức
+                      </Link>
+                      <Link
+                        to={`/leaderboard?subject=${subj.id}`}
+                        className="inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        BXH
+                      </Link>
+                    </div>
                   </div>
                 </article>
               );
@@ -277,7 +314,7 @@ export function HomePage() {
             </h2>
             {recentAttempts.length > 0 && (
               <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
-                {(['all', 'lich-su-12', 'dia-ly-12'] as const).map((key) => (
+                {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'] as const).map((key) => (
                   <button
                     key={key}
                     type="button"
@@ -350,7 +387,7 @@ export function HomePage() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-4">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 text-xs text-slate-500">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 text-xs text-slate-500">
           <span>
             THÁI PHIÊN QUIZ HUB · Trường THPT Thái Phiên
             {player ? ` · Mã hồ sơ: ${player.playerId.slice(0, 8).toUpperCase()}` : ''}
@@ -365,6 +402,8 @@ export function HomePage() {
         open={modalOpen}
         subject={selectedSubject}
         approvedCount={counts[selectedSubject] ?? 0}
+        typeCounts={subjectTypeCounts[selectedSubject]}
+        essayCount={essayCounts[selectedSubject] ?? 0}
         scoringConfig={scoringConfig}
         creating={creating}
         error={createError}

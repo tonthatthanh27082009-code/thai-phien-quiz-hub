@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { readPlayerIdFromRequest } from '../auth.js';
-import type { SubjectId } from '../../shared/types.js';
+import { normalizeSubjectId } from '../../shared/types.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 import { lessonProgressPatchSchema } from '../validation.js';
 
@@ -9,7 +9,7 @@ export function createKnowledgeRouter(store: QuizStoreLike, sessionSecret: strin
 
   router.get('/', async (req, res) => {
     const rawSubject = String(req.query.subject ?? 'lich-su-12');
-    const subject: SubjectId = rawSubject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+    const subject = normalizeSubjectId(rawSubject);
     const playerId = readPlayerIdFromRequest(req, sessionSecret);
     if (playerId && (await store.getPlayer(playerId))) {
       try {

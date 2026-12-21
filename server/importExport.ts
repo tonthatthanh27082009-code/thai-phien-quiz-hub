@@ -8,6 +8,7 @@ import type {
 } from '../shared/types.js';
 import {
   buildNormalizedQuestion,
+  CHEMISTRY_STATIC_LESSON_IDS,
   GEOGRAPHY_STATIC_LESSON_IDS,
   HISTORY_LESSON_IDS,
   parseTfAnswerFlexible,
@@ -44,9 +45,22 @@ function questionToFlatRow(q: Question): FlatRow {
   let correctStr = '';
   if (q.questionType === 'mcq') {
     correctStr = String(q.correctAnswer);
-  } else {
+  } else if (q.questionType === 'true_false') {
     const ans = q.correctAnswer as TfAnswer;
     correctStr = [ans.a, ans.b, ans.c, ans.d].map((v) => (v ? 'D' : 'S')).join(',');
+  } else if (q.shortAnswerConfig) {
+    if (q.shortAnswerConfig.mode === 'select_count') {
+      correctStr = q.shortAnswerConfig.items
+        .filter((it) => it.isCorrect)
+        .map((it) => it.id)
+        .join(',');
+    } else {
+      correctStr = q.shortAnswerConfig.displayAnswer;
+    }
+  } else {
+    correctStr = Array.isArray(q.correctAnswer)
+      ? q.correctAnswer.join(',')
+      : String(q.correctAnswer ?? '');
   }
   return {
     id: q.id,
@@ -246,6 +260,22 @@ function normalizeSubject(raw: unknown, fallback: SubjectId): SubjectId {
     return 'dia-ly-12';
   }
   if (
+    [
+      'hoa-hoc-12',
+      'hoa_hoc',
+      'hóa học',
+      'hoá học',
+      'hóa học 12',
+      'hoá học 12',
+      'hoa hoc',
+      'hoa hoc 12',
+      'hóa 12',
+      'hoá 12',
+    ].includes(val)
+  ) {
+    return 'hoa-hoc-12';
+  }
+  if (
     ['lich-su-12', 'lich_su', 'lịch sử', 'lịch sử 12', 'lich su', 'lich su 12'].includes(val)
   ) {
     return 'lich-su-12';
@@ -266,6 +296,13 @@ function normalizeLesson(raw: unknown, subject: SubjectId): string {
       if ((HISTORY_LESSON_IDS as string[]).includes(mapped)) return mapped;
     }
     return val;
+  }
+  if (subject === 'hoa-hoc-12') {
+    if ((CHEMISTRY_STATIC_LESSON_IDS as readonly string[]).includes(val)) return val;
+    if (/^hoa-bai-\d{1,2}$/.test(val)) return val;
+    const digit = val.match(/^(?:hoa[-\s]*)?b(?:ài|ai)?\s*(\d{1,2})$/);
+    if (digit) return `hoa-bai-${digit[1]}`;
+    return val || 'hoa-bai-1';
   }
 
   if ((GEOGRAPHY_STATIC_LESSON_IDS as readonly string[]).includes(val)) return val;
@@ -295,6 +332,7 @@ function normalizeQuestionType(raw: unknown): string {
     .normalize('NFC');
   if (['mcq', 'trac_nghiem', 'trắc nghiệm', '4_lua_chon'].includes(val)) return 'mcq';
   if (['true_false', 'tf', 'dung_sai', 'đúng/sai', 'đúng sai'].includes(val)) return 'true_false';
+  if (['short_answer', 'tra_loi_ngan', 'trả lời ngắn', 'tln'].includes(val)) return 'short_answer';
   return val;
 }
 
@@ -356,9 +394,11 @@ function normalizeRawRecord(
   const correctAnswer =
     qType === 'true_false'
       ? parseTfAnswerFlexible(raw.correctAnswer)
-      : String(raw.correctAnswer ?? '')
-          .trim()
-          .toUpperCase();
+      : qType === 'short_answer'
+        ? raw.correctAnswer
+        : String(raw.correctAnswer ?? '')
+            .trim()
+            .toUpperCase();
 
   return {
     id: raw.id ? String(raw.id).trim() : undefined,
@@ -369,6 +409,11 @@ function normalizeRawRecord(
     passage: raw.passage !== undefined && raw.passage !== null ? String(raw.passage) : null,
     options,
     statements,
+    shortAnswerConfig:
+      qType === 'short_answer' && raw.shortAnswerConfig && typeof raw.shortAnswerConfig === 'object'
+        ? raw.shortAnswerConfig
+        : null,
+    media: Array.isArray(raw.media) ? raw.media : null,
     correctAnswer,
     explanation: String(raw.explanation ?? '').trim(),
     difficulty: normalizeDifficulty(raw.difficulty),

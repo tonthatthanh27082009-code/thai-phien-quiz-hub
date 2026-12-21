@@ -1,6 +1,12 @@
 import { Router, type Request } from 'express';
 import { readPlayerIdFromRequest } from '../auth.js';
-import type { LessonId, PlayerSession } from '../../shared/types.js';
+import {
+  SUBJECTS,
+  type LessonId,
+  type LessonQuestionCounts,
+  type PlayerSession,
+  type SubjectId,
+} from '../../shared/types.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 import { answersBodySchema, createAttemptSchema, singleAnswerBodySchema } from '../validation.js';
 
@@ -19,17 +25,32 @@ export function createAttemptsRouter(store: QuizStoreLike, sessionSecret: string
       res.status(401).json({ error: 'Vui lòng nhập mã truy cập và tên hiển thị.' });
       return;
     }
-    const [activeAttempt, recentAttempts, subjectCounts, scoringConfig] = await Promise.all([
-      store.getActiveAttemptForPlayer(player.playerId),
-      store.getRecentSubmittedAttempts(player.playerId, 30),
-      store.getSubjectCounts(),
-      store.getScoringConfig(),
-    ]);
+    const [activeAttempt, recentAttempts, subjectCounts, scoringConfig, ...lessonCountMaps] =
+      await Promise.all([
+        store.getActiveAttemptForPlayer(player.playerId),
+        store.getRecentSubmittedAttempts(player.playerId, 30),
+        store.getSubjectCounts(),
+        store.getScoringConfig(),
+        ...SUBJECTS.map((s) => store.getLessonQuestionCounts(s.id)),
+      ]);
+    const subjectTypeCounts = {} as Record<SubjectId, LessonQuestionCounts>;
+    SUBJECTS.forEach((s, idx) => {
+      const map = lessonCountMaps[idx] ?? {};
+      const agg: LessonQuestionCounts = { total: 0, mcq: 0, trueFalse: 0, shortAnswer: 0 };
+      for (const c of Object.values(map)) {
+        agg.total += c.total;
+        agg.mcq += c.mcq;
+        agg.trueFalse += c.trueFalse;
+        agg.shortAnswer += c.shortAnswer;
+      }
+      subjectTypeCounts[s.id] = agg;
+    });
     res.json({
       activeAttempt,
       recentAttempts,
       approvedQuestionCount: subjectCounts['lich-su-12'],
       subjectCounts,
+      subjectTypeCounts,
       scoringConfig,
     });
   });

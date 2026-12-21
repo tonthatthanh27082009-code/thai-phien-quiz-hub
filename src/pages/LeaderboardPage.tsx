@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   DEFAULT_SCORING_CONFIG,
+  parseSubjectFilter,
   SUBJECT_MAP,
   type LeaderboardEntry,
   type LeaderboardPeriod,
@@ -23,16 +24,13 @@ const PERIODS: { value: LeaderboardPeriod; label: string }[] = [
 const SUBJECT_TABS: { value: SubjectId | 'all'; label: string }[] = [
   { value: 'all', label: 'Tất cả môn' },
   { value: 'lich-su-12', label: 'Lịch sử 12' },
-  { value: 'dia-ly-12', label: 'Địa lý 12' },
+  { value: 'dia-ly-12', label: 'Địa lí 12' },
+  { value: 'hoa-hoc-12', label: 'Hóa học 12' },
 ];
 
 export function LeaderboardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialSubjectParam = searchParams.get('subject');
-  const initialSubject: SubjectId | 'all' =
-    initialSubjectParam === 'lich-su-12' || initialSubjectParam === 'dia-ly-12'
-      ? initialSubjectParam
-      : 'all';
+  const initialSubject: SubjectId | 'all' = parseSubjectFilter(searchParams.get('subject'));
 
   const [subject, setSubject] = useState<SubjectId | 'all'>(initialSubject);
   const [period, setPeriod] = useState<LeaderboardPeriod>('all');

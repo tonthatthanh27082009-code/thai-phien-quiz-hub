@@ -261,7 +261,7 @@ export function FeedbackPage() {
                 <legend className="block text-sm font-semibold text-slate-800">
                   Môn học liên quan <span className="text-red-600">*</span>
                 </legend>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
                   {FEEDBACK_SUBJECTS.map((subj) => {
                     const active = subject === subj;
                     return (

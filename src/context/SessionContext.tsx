@@ -10,6 +10,7 @@ import { api } from '../lib/api';
 const EMPTY_COUNTS: SubjectCounts = {
   'lich-su-12': 0,
   'dia-ly-12': 0,
+  'hoa-hoc-12': 0,
 };
 
 interface SessionContextValue {
@@ -18,6 +19,7 @@ interface SessionContextValue {
   approvedQuestionCount: number;
   subjectCounts: SubjectCounts;
   knowledgeCounts: SubjectCounts;
+  essayCounts: SubjectCounts;
   scoringConfig: ScoringConfig;
   refreshSession: () => Promise<void>;
   login: (accessCode: string, displayName: string, forceNewPlayer?: boolean) => Promise<void>;
@@ -32,6 +34,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [approvedQuestionCount, setApprovedQuestionCount] = useState(0);
   const [subjectCounts, setSubjectCounts] = useState<SubjectCounts>(EMPTY_COUNTS);
   const [knowledgeCounts, setKnowledgeCounts] = useState<SubjectCounts>(EMPTY_COUNTS);
+  const [essayCounts, setEssayCounts] = useState<SubjectCounts>(EMPTY_COUNTS);
   const [scoringConfig, setScoringConfig] = useState<ScoringConfig>(DEFAULT_SCORING_CONFIG);
 
   const refreshSession = useCallback(async () => {
@@ -41,6 +44,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setApprovedQuestionCount(data.approvedQuestionCount);
       setSubjectCounts(data.subjectCounts ?? EMPTY_COUNTS);
       setKnowledgeCounts(data.knowledgeCounts ?? EMPTY_COUNTS);
+      setEssayCounts(data.essayCounts ?? EMPTY_COUNTS);
       setScoringConfig(data.scoringConfig);
     } catch {
       setPlayer(null);
@@ -60,6 +64,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setApprovedQuestionCount(data.approvedQuestionCount);
       setSubjectCounts(data.subjectCounts ?? EMPTY_COUNTS);
       setKnowledgeCounts(data.knowledgeCounts ?? EMPTY_COUNTS);
+      setEssayCounts(data.essayCounts ?? EMPTY_COUNTS);
       setScoringConfig(data.scoringConfig);
     },
     [],
@@ -78,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         approvedQuestionCount,
         subjectCounts,
         knowledgeCounts,
+        essayCounts,
         scoringConfig,
         refreshSession,
         login,

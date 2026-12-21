@@ -3,6 +3,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { SessionProvider, useSession } from './context/SessionContext';
 import { AccessPage } from './pages/AccessPage';
 import { AdminPage } from './pages/AdminPage';
+import { EssaysListPage } from './pages/EssaysListPage';
+import { EssayStepPage } from './pages/EssayStepPage';
 import { FeedbackPage } from './pages/FeedbackPage';
 import { HomePage } from './pages/HomePage';
 import { KnowledgeHubPage } from './pages/KnowledgeHubPage';
@@ -77,6 +79,22 @@ export function App() {
             element={
               <RequirePlayer>
                 <KnowledgeLessonPage />
+              </RequirePlayer>
+            }
+          />
+          <Route
+            path="/essays"
+            element={
+              <RequirePlayer>
+                <EssaysListPage />
+              </RequirePlayer>
+            }
+          />
+          <Route
+            path="/essays/:essayId"
+            element={
+              <RequirePlayer>
+                <EssayStepPage />
               </RequirePlayer>
             }
           />

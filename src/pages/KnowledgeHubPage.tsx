@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   KNOWLEDGE_IMPORTANCE_LABELS,
+  normalizeSubjectId,
   SUBJECTS,
   type KnowledgeHubResponse,
   type KnowledgeImportance,
@@ -38,8 +39,7 @@ function importanceBadgeClass(importance: KnowledgeImportance): string {
 export function KnowledgeHubPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialSubject: SubjectId =
-    searchParams.get('subject') === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+  const initialSubject: SubjectId = normalizeSubjectId(searchParams.get('subject'));
 
   const [subject, setSubject] = useState<SubjectId>(initialSubject);
   const [hub, setHub] = useState<KnowledgeHubResponse | null>(null);
@@ -185,7 +185,7 @@ export function KnowledgeHubPage() {
             </div>
 
             {/* Subject switcher */}
-            <div className="inline-flex shrink-0 rounded-lg border border-slate-200 bg-slate-50 p-1">
+            <div className="inline-flex shrink-0 flex-wrap rounded-lg border border-slate-200 bg-slate-50 p-1">
               {SUBJECTS.map((subj) => {
                 const active = subject === subj.id;
                 return (
@@ -339,7 +339,11 @@ export function KnowledgeHubPage() {
                                   <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                                     {lesson.questionCounts.total} câu luyện tập (
                                     {lesson.questionCounts.mcq} ABCD ·{' '}
-                                    {lesson.questionCounts.trueFalse} Đ/S)
+                                    {lesson.questionCounts.trueFalse} Đ/S
+                                    {(lesson.questionCounts.shortAnswer ?? 0) > 0
+                                      ? ` · ${lesson.questionCounts.shortAnswer} TLN`
+                                      : ''}
+                                    )
                                   </span>
                                 )}
                                 {lesson.isCompleted && (

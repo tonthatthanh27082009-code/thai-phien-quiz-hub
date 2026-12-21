@@ -26,9 +26,10 @@ export function createSessionRouter(store: QuizStoreLike, sessionSecret: string)
     if (player) {
       await store.touchPlayer(player.playerId);
     }
-    const [subjectCounts, knowledgeCounts, scoringConfig] = await Promise.all([
+    const [subjectCounts, knowledgeCounts, essayCounts, scoringConfig] = await Promise.all([
       store.getSubjectCounts(),
       store.getPublishedKnowledgeCounts(),
+      store.getEssayCounts(),
       store.getScoringConfig(),
     ]);
     res.json({
@@ -37,6 +38,7 @@ export function createSessionRouter(store: QuizStoreLike, sessionSecret: string)
       approvedQuestionCount: subjectCounts['lich-su-12'],
       subjectCounts,
       knowledgeCounts,
+      essayCounts,
       scoringConfig,
     });
   });
@@ -66,9 +68,10 @@ export function createSessionRouter(store: QuizStoreLike, sessionSecret: string)
       { role: 'player', playerId: player.playerId, iat: Date.now() },
       sessionSecret,
     );
-    const [subjectCounts, knowledgeCounts, scoringConfig] = await Promise.all([
+    const [subjectCounts, knowledgeCounts, essayCounts, scoringConfig] = await Promise.all([
       store.getSubjectCounts(),
       store.getPublishedKnowledgeCounts(),
+      store.getEssayCounts(),
       store.getScoringConfig(),
     ]);
     res.cookie(PLAYER_COOKIE_NAME, token, buildCookieOptions(PLAYER_SESSION_TTL_MS));
@@ -78,6 +81,7 @@ export function createSessionRouter(store: QuizStoreLike, sessionSecret: string)
       approvedQuestionCount: subjectCounts['lich-su-12'],
       subjectCounts,
       knowledgeCounts,
+      essayCounts,
       scoringConfig,
     });
   });

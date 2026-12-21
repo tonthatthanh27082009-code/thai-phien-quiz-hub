@@ -35,12 +35,15 @@ export function PracticeLessonModal({
   if (!open) return null;
 
   const subjectMeta = SUBJECT_MAP[subject];
+  const hasShortAnswer = (questionCounts.shortAnswer ?? 0) > 0;
   const availableForType =
     questionType === 'mcq'
       ? questionCounts.mcq
       : questionType === 'true_false'
         ? questionCounts.trueFalse
-        : questionCounts.total;
+        : questionType === 'short_answer'
+          ? (questionCounts.shortAnswer ?? 0)
+          : questionCounts.total;
 
   const countChoices = [5, 10, 15, 20].filter((n) => n < availableForType);
 
@@ -82,12 +85,21 @@ export function PracticeLessonModal({
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             1. Chọn dạng câu hỏi
           </p>
-          <div className="mt-2 grid grid-cols-3 gap-2">
+          <div className={`mt-2 grid gap-2 ${hasShortAnswer ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
             {(
               [
-                { id: 'all', label: 'Cả hai dạng', count: questionCounts.total },
+                { id: 'all', label: hasShortAnswer ? 'Tất cả dạng' : 'Cả hai dạng', count: questionCounts.total },
                 { id: 'mcq', label: 'ABCD', count: questionCounts.mcq },
                 { id: 'true_false', label: 'Đúng / Sai', count: questionCounts.trueFalse },
+                ...(hasShortAnswer
+                  ? [
+                      {
+                        id: 'short_answer' as const,
+                        label: 'Trả lời ngắn',
+                        count: questionCounts.shortAnswer ?? 0,
+                      },
+                    ]
+                  : []),
               ] as Array<{ id: QuestionTypeFilter; label: string; count: number }>
             ).map((item) => {
               const active = questionType === item.id;

@@ -54,10 +54,16 @@ export function getAnswerCompletionState(
   if (question.questionType === 'mcq') {
     return typeof answer === 'string' ? 'complete' : 'empty';
   }
-  if (typeof answer === 'object') {
+  if (question.questionType === 'true_false' && typeof answer === 'object' && !('mode' in answer)) {
     const filled = STMT_KEYS.filter((k) => typeof answer[k] === 'boolean').length;
     if (filled === 4) return 'complete';
     if (filled > 0) return 'partial';
+  }
+  if (question.questionType === 'short_answer' && typeof answer === 'object' && 'mode' in answer) {
+    if (answer.mode === 'select_count') {
+      return answer.selectedIds.length > 0 ? 'complete' : 'empty';
+    }
+    return answer.value.trim().length > 0 ? 'complete' : 'empty';
   }
   return 'empty';
 }

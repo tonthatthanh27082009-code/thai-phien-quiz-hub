@@ -1,50 +1,12 @@
 import type { ReactNode } from 'react';
+import { renderDisplayMathBlock, renderInlineWithMath } from './ChemTextRenderer';
 
 interface MarkdownRendererProps {
   content: string;
 }
 
 function renderInline(text: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      nodes.push(text.slice(lastIndex, match.index));
-    }
-    const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      nodes.push(
-        <strong key={key++} className="font-semibold text-slate-900">
-          {token.slice(2, -2)}
-        </strong>,
-      );
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      nodes.push(
-        <code
-          key={key++}
-          className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[0.88em] text-slate-800"
-        >
-          {token.slice(1, -1)}
-        </code>,
-      );
-    } else if (token.startsWith('*') && token.endsWith('*')) {
-      nodes.push(
-        <em key={key++} className="italic text-slate-700">
-          {token.slice(1, -1)}
-        </em>,
-      );
-    }
-    lastIndex = match.index + token.length;
-  }
-
-  if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
-  }
-  return nodes;
+  return renderInlineWithMath(text);
 }
 
 function splitTableRow(line: string): string[] {
@@ -71,6 +33,30 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
 
     if (!line) {
       i += 1;
+      continue;
+    }
+
+    // Display Math Block ($$...$$ on single or multiple lines)
+    if (line.startsWith('$$')) {
+      if (line.length > 4 && line.endsWith('$$')) {
+        const expr = line.slice(2, -2).trim();
+        blocks.push(renderDisplayMathBlock(expr, blockKey++));
+        i += 1;
+        continue;
+      }
+      const mathLines: string[] = [line.slice(2)];
+      i += 1;
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (cur.endsWith('$$')) {
+          mathLines.push(cur.slice(0, -2));
+          i += 1;
+          break;
+        }
+        mathLines.push(cur);
+        i += 1;
+      }
+      blocks.push(renderDisplayMathBlock(mathLines.join('\n').trim(), blockKey++));
       continue;
     }
 
@@ -283,6 +269,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
         /^[-*]\s+/.test(nextTrim) ||
         /^\d+\.\s+/.test(nextTrim) ||
         nextTrim.startsWith('>') ||
+        nextTrim.startsWith('$$') ||
         /^-{3,}$/.test(nextTrim) ||
         (nextTrim.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
       ) {

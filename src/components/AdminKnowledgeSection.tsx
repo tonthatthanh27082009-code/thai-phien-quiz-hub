@@ -66,9 +66,14 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
   const [statusFilter, setStatusFilter] = useState<KnowledgeStatus | 'all'>('all');
   const [chapters, setChapters] = useState<KnowledgeChapter[]>([]);
   const [lessons, setLessons] = useState<AdminKnowledgeLesson[]>([]);
-  const [publishedCounts, setPublishedCounts] = useState<{ 'lich-su-12': number; 'dia-ly-12': number }>({
+  const [publishedCounts, setPublishedCounts] = useState<{
+    'lich-su-12': number;
+    'dia-ly-12': number;
+    'hoa-hoc-12': number;
+  }>({
     'lich-su-12': 0,
     'dia-ly-12': 0,
+    'hoa-hoc-12': 0,
   });
   const [loading, setLoading] = useState(false);
 
@@ -137,7 +142,7 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
   // ---- Chapter handlers ----
   function openCreateChapter() {
     setEditingChapter(null);
-    const defaultSubj: SubjectId = subjectFilter === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
+    const defaultSubj: SubjectId = subjectFilter === 'all' ? 'lich-su-12' : subjectFilter;
     setChSubject(defaultSubj);
     setChTitle('');
     setChDesc('');
@@ -207,7 +212,7 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
   // ---- Lesson handlers ----
   function openCreateLesson(preferredChapter?: KnowledgeChapter) {
     const subj: SubjectId =
-      preferredChapter?.subject ?? (subjectFilter === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12');
+      preferredChapter?.subject ?? (subjectFilter === 'all' ? 'lich-su-12' : subjectFilter);
     const subjChapters = chapters.filter((c) => c.subject === subj);
     const chapterId = preferredChapter?.id ?? subjChapters[0]?.id ?? '';
     setEditingLesson(null);
@@ -434,11 +439,11 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs font-semibold text-slate-500">Môn học:</span>
-          {(['lich-su-12', 'dia-ly-12', 'all'] as const).map((subj) => {
+          {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'all'] as const).map((subj) => {
             const label =
               subj === 'all'
-                ? `Tất cả (${publishedCounts['lich-su-12'] + publishedCounts['dia-ly-12']} công khai)`
-                : `${SUBJECT_MAP[subj].name} (${publishedCounts[subj]} công khai)`;
+                ? `Tất cả (${publishedCounts['lich-su-12'] + publishedCounts['dia-ly-12'] + (publishedCounts['hoa-hoc-12'] ?? 0)} công khai)`
+                : `${SUBJECT_MAP[subj].name} (${publishedCounts[subj] ?? 0} công khai)`;
             return (
               <button
                 key={subj}
@@ -758,6 +763,7 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
                 >
                   <option value="lich-su-12">Lịch sử 12</option>
                   <option value="dia-ly-12">Địa lí 12</option>
+                  <option value="hoa-hoc-12">Hóa học 12</option>
                 </select>
               </div>
               <div>

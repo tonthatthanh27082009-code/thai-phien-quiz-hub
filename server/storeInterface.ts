@@ -1,5 +1,6 @@
 import type {
   ActiveAttemptResponse,
+  AdminChemistryEssay,
   AdminFeedbackListResponse,
   AdminFeedbackStats,
   AdminKnowledgeLesson,
@@ -9,6 +10,10 @@ import type {
   AdminNotificationStats,
   AnswerQuestionResponse,
   AttemptSummary,
+  ChemistryEssayDetail,
+  ChemistryEssaySummary,
+  EssayStatus,
+  EssayStepCheckResult,
   FeedbackCategory,
   FeedbackItem,
   FeedbackStatus,
@@ -296,4 +301,47 @@ export interface QuizStoreLike {
   ): MaybePromise<AdminNotificationItem | null>;
   setNotificationPinned(id: string, isPinned: boolean): MaybePromise<AdminNotificationItem | null>;
   deleteNotification(id: string): MaybePromise<boolean>;
+
+  // Step-by-Step Essays (Chemistry 12)
+  getEssayCounts(): MaybePromise<SubjectCounts>;
+  listStudentEssays(
+    playerId: string | null,
+    filter?: { subject?: SubjectId; lesson?: LessonId | 'all' },
+  ): MaybePromise<ChemistryEssaySummary[]>;
+  getStudentEssayDetail(
+    essayId: string,
+    playerId: string | null,
+  ): MaybePromise<ChemistryEssayDetail | null>;
+  checkEssayStep(
+    essayId: string,
+    playerId: string,
+    stepId: string,
+    rawAnswer: unknown,
+  ): MaybePromise<
+    | {
+        status: 'ok';
+        result: EssayStepCheckResult;
+        completedSteps: number;
+        totalSteps: number;
+        isCompleted: boolean;
+      }
+    | { status: 'not_found' | 'step_not_found' | 'invalid_answer' }
+  >;
+  revealEssaySolution(
+    essayId: string,
+    playerId: string,
+  ): MaybePromise<{
+    fullSolutionMd: string;
+    stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }>;
+  } | null>;
+  resetEssayProgress(essayId: string, playerId: string): MaybePromise<boolean>;
+  listAdminEssays(filter?: {
+    subject?: SubjectId | 'all';
+    lesson?: LessonId | 'all';
+    status?: EssayStatus | 'all';
+    search?: string;
+  }): MaybePromise<AdminChemistryEssay[]>;
+  getAdminEssayById(id: string): MaybePromise<AdminChemistryEssay | null>;
+  upsertAdminEssay(essay: AdminChemistryEssay): MaybePromise<AdminChemistryEssay>;
+  deleteAdminEssay(id: string): MaybePromise<boolean>;
 }

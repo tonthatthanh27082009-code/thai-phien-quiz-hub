@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 110" width="280" height="110" role="img" aria-label="Công thức khung phân tử mắt xích polyisoprene">
+  <rect width="280" height="110" fill="#ffffff" rx="8"/>
+  <g stroke="#0f172a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- Left bond extending through bracket -->
+    <line x1="36" y1="78" x2="72" y2="54"/>
+    <!-- C=C double bond -->
+    <line x1="72" y1="54" x2="148" y2="54"/>
+    <line x1="76" y1="62" x2="144" y2="62"/>
+    <!-- Methyl branch going up from C2 -->
+    <line x1="148" y1="54" x2="176" y2="20"/>
+    <!-- Right bond down-right through bracket -->
+    <line x1="148" y1="54" x2="210" y2="78"/>
+    <line x1="210" y1="78" x2="240" y2="62"/>
+    <!-- Repeating brackets -->
+    <path d="M56 16 L48 16 L48 92 L56 92" stroke="#334155" stroke-width="1.8"/>
+    <path d="M214 16 L222 16 L222 92 L214 92" stroke="#334155" stroke-width="1.8"/>
+  </g>
+  <text x="228" y="96" font-family="system-ui, -apple-system, sans-serif" font-size="16" font-style="italic" font-weight="600" fill="#0f172a">n</text>
+</svg>
