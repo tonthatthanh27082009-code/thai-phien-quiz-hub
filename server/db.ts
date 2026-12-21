@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  buildNotificationPreview,
   DEFAULT_SCORING_CONFIG,
   type ActiveAttemptResponse,
   type AdminFeedbackListResponse,
   type AdminFeedbackStats,
   type AdminKnowledgeLesson,
   type AdminLeaderboardPlayerSummary,
+  type AdminNotificationItem,
+  type AdminNotificationsListResponse,
+  type AdminNotificationStats,
   type AnswerQuestionResponse,
   type AnswersMap,
   type AttemptSummary,
@@ -29,6 +33,9 @@ import {
   type LeaderboardPeriod,
   type LessonId,
   type LessonQuestionCounts,
+  type NotificationPriority,
+  type NotificationStatus,
+  type NotificationTarget,
   type PlayerSession,
   type Question,
   type QuestionSource,
@@ -36,6 +43,8 @@ import {
   type QuestionTypeFilter,
   type ReviewStatus,
   type ScoringConfig,
+  type StudentNotificationItem,
+  type StudentNotificationsResponse,
   type SubjectCounts,
   type SubjectId,
   type SubmittedAttemptResponse,
@@ -169,6 +178,27 @@ interface FeedbackRow {
   status: string;
   created_at: string;
   updated_at: string;
+}
+
+interface NotificationRow {
+  id: string;
+  title: string;
+  content: string;
+  priority: string;
+  target: string;
+  status: string;
+  is_pinned: number;
+  created_at: string;
+  updated_at: string;
+  published_at: string | null;
+}
+
+interface AdminNotificationRow extends NotificationRow {
+  read_count: number;
+}
+
+interface StudentNotificationRow extends NotificationRow {
+  read_at: string | null;
 }
 
 export interface KnowledgeSeedPayload {
@@ -344,6 +374,7 @@ export interface QuizStoreOptions {
 export class QuizStore {
   readonly driver = 'sqlite' as const;
   private readonly db: DatabaseSync;
+  private readonly subjectActivityCache = new Set<string>();
 
   constructor(options: QuizStoreOptions) {
     fs.mkdirSync(path.dirname(options.dbPath), { recursive: true });
@@ -583,6 +614,56 @@ export class QuizStore {
         ON student_feedback (subject, category, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_student_feedback_player_created
         ON student_feedback (player_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL CHECK (length(title) BETWEEN 3 AND 160),
+        content TEXT NOT NULL CHECK (length(content) BETWEEN 5 AND 5000),
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (
+          priority IN ('normal', 'important', 'urgent')
+        ),
+        target TEXT NOT NULL DEFAULT 'all' CHECK (
+          target IN ('all', 'lich-su-12', 'dia-ly-12')
+        ),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (
+          status IN ('draft', 'published')
+        ),
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        published_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS notification_reads (
+        id TEXT PRIMARY KEY,
+        notification_id TEXT NOT NULL,
+        player_id TEXT NOT NULL,
+        read_at TEXT NOT NULL,
+        UNIQUE (notification_id, player_id),
+        FOREIGN KEY (notification_id) REFERENCES notifications(id) ON DELETE CASCADE,
+        FOREIGN KEY (player_id) REFERENCES players(player_id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS player_subject_activity (
+        player_id TEXT NOT NULL,
+        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12')),
+        last_active_at TEXT NOT NULL,
+        PRIMARY KEY (player_id, subject),
+        FOREIGN KEY (player_id) REFERENCES players(player_id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_notifications_published_feed
+        ON notifications (status, is_pinned DESC, published_at DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_target_status
+        ON notifications (target, status, published_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_priority_status
+        ON notifications (priority, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notification_reads_player
+        ON notification_reads (player_id, notification_id);
+      CREATE INDEX IF NOT EXISTS idx_notification_reads_notification
+        ON notification_reads (notification_id);
+      CREATE INDEX IF NOT EXISTS idx_player_subject_activity_subject
+        ON player_subject_activity (subject, player_id);
     `);
   }
 
@@ -2591,6 +2672,418 @@ export class QuizStore {
 
   deleteFeedback(id: string): boolean {
     const res = this.db.prepare('DELETE FROM student_feedback WHERE id = ?').run(id);
+    return Number(res.changes) > 0;
+  }
+
+  // ==================== NOTIFICATIONS & SUBJECT ACTIVITY ====================
+  private rowToAdminNotification(row: AdminNotificationRow): AdminNotificationItem {
+    return {
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      priority: row.priority as NotificationPriority,
+      target: row.target as NotificationTarget,
+      status: row.status as NotificationStatus,
+      isPinned: Boolean(row.is_pinned),
+      readCount: Number(row.read_count ?? 0),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      publishedAt: row.published_at ?? null,
+    };
+  }
+
+  private rowToStudentNotification(row: StudentNotificationRow): StudentNotificationItem {
+    const publishedAt = row.published_at ?? row.created_at;
+    return {
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      preview: buildNotificationPreview(row.content),
+      priority: row.priority as NotificationPriority,
+      target: row.target as NotificationTarget,
+      isPinned: Boolean(row.is_pinned),
+      authorName: 'Quản trị viên',
+      publishedAt,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      isRead: Boolean(row.read_at),
+      readAt: row.read_at ?? null,
+    };
+  }
+
+  recordPlayerSubjectActivity(playerId: string, subject: SubjectId): void {
+    const cacheKey = `${playerId}:${subject}`;
+    if (this.subjectActivityCache.has(cacheKey)) {
+      return;
+    }
+    if (this.subjectActivityCache.size >= 5000) {
+      this.subjectActivityCache.clear();
+    }
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO player_subject_activity (player_id, subject, last_active_at)
+         VALUES (?, ?, ?)`,
+      )
+      .run(playerId, subject, new Date().toISOString());
+    this.subjectActivityCache.add(cacheKey);
+  }
+
+  getPlayerEligibleNotificationTargets(playerId: string): NotificationTarget[] {
+    const rows = this.db
+      .prepare(
+        `SELECT subject FROM player_subject_activity WHERE player_id = ?
+         UNION
+         SELECT subject FROM attempts WHERE player_id = ?
+         UNION
+         SELECT kl.subject
+         FROM player_lesson_progress plp
+         JOIN knowledge_lessons kl ON kl.id = plp.lesson_id
+         WHERE plp.player_id = ?
+         UNION
+         SELECT subject
+         FROM student_feedback
+         WHERE player_id = ? AND subject IN ('lich-su-12', 'dia-ly-12')`,
+      )
+      .all(playerId, playerId, playerId, playerId) as Array<{ subject: string }>;
+
+    const targets: NotificationTarget[] = ['all'];
+    for (const row of rows) {
+      if (row.subject === 'lich-su-12' || row.subject === 'dia-ly-12') {
+        if (!targets.includes(row.subject)) {
+          targets.push(row.subject);
+        }
+      }
+    }
+    return targets;
+  }
+
+  getStudentUnreadNotificationCount(playerId: string): number {
+    const eligibleTargets = this.getPlayerEligibleNotificationTargets(playerId);
+    const placeholders = eligibleTargets.map(() => '?').join(', ');
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total
+         FROM notifications n
+         WHERE n.status = 'published'
+           AND n.target IN (${placeholders})
+           AND NOT EXISTS (
+             SELECT 1 FROM notification_reads r
+             WHERE r.notification_id = n.id AND r.player_id = ?
+           )`,
+      )
+      .get(...eligibleTargets, playerId) as { total: number } | undefined;
+    return Number(row?.total ?? 0);
+  }
+
+  listStudentNotifications(playerId: string, limit = 50): StudentNotificationsResponse {
+    const eligibleTargets = this.getPlayerEligibleNotificationTargets(playerId);
+    const placeholders = eligibleTargets.map(() => '?').join(', ');
+    const clampedLimit = Math.min(Math.max(limit, 1), 100);
+    const rows = this.db
+      .prepare(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at, r.read_at
+         FROM notifications n
+         LEFT JOIN notification_reads r
+           ON r.notification_id = n.id AND r.player_id = ?
+         WHERE n.status = 'published'
+           AND n.target IN (${placeholders})
+         ORDER BY n.is_pinned DESC, COALESCE(n.published_at, n.created_at) DESC, n.created_at DESC
+         LIMIT ?`,
+      )
+      .all(playerId, ...eligibleTargets, clampedLimit) as unknown as StudentNotificationRow[];
+
+    return {
+      items: rows.map((r) => this.rowToStudentNotification(r)),
+      unreadCount: this.getStudentUnreadNotificationCount(playerId),
+    };
+  }
+
+  getStudentNotificationDetail(
+    playerId: string,
+    notificationId: string,
+  ): StudentNotificationItem | null {
+    const eligibleTargets = this.getPlayerEligibleNotificationTargets(playerId);
+    const placeholders = eligibleTargets.map(() => '?').join(', ');
+    const row = this.db
+      .prepare(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at, r.read_at
+         FROM notifications n
+         LEFT JOIN notification_reads r
+           ON r.notification_id = n.id AND r.player_id = ?
+         WHERE n.id = ?
+           AND n.status = 'published'
+           AND n.target IN (${placeholders})`,
+      )
+      .get(playerId, notificationId, ...eligibleTargets) as unknown as
+      | StudentNotificationRow
+      | undefined;
+    return row ? this.rowToStudentNotification(row) : null;
+  }
+
+  markNotificationRead(
+    playerId: string,
+    notificationId: string,
+  ): { ok: true; readAt: string; unreadCount: number } | { ok: false } {
+    const eligibleTargets = this.getPlayerEligibleNotificationTargets(playerId);
+    const placeholders = eligibleTargets.map(() => '?').join(', ');
+    const existing = this.db
+      .prepare(
+        `SELECT id FROM notifications
+         WHERE id = ? AND status = 'published' AND target IN (${placeholders})`,
+      )
+      .get(notificationId, ...eligibleTargets) as { id: string } | undefined;
+    if (!existing) {
+      return { ok: false };
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO notification_reads (id, notification_id, player_id, read_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(crypto.randomUUID(), notificationId, playerId, now);
+    const row = this.db
+      .prepare(
+        'SELECT read_at FROM notification_reads WHERE notification_id = ? AND player_id = ?',
+      )
+      .get(notificationId, playerId) as { read_at: string } | undefined;
+    return {
+      ok: true,
+      readAt: row?.read_at ?? now,
+      unreadCount: this.getStudentUnreadNotificationCount(playerId),
+    };
+  }
+
+  markAllNotificationsRead(playerId: string): { markedCount: number; unreadCount: number } {
+    const eligibleTargets = this.getPlayerEligibleNotificationTargets(playerId);
+    const placeholders = eligibleTargets.map(() => '?').join(', ');
+    const unreadRows = this.db
+      .prepare(
+        `SELECT n.id
+         FROM notifications n
+         WHERE n.status = 'published'
+           AND n.target IN (${placeholders})
+           AND NOT EXISTS (
+             SELECT 1 FROM notification_reads r
+             WHERE r.notification_id = n.id AND r.player_id = ?
+           )`,
+      )
+      .all(...eligibleTargets, playerId) as Array<{ id: string }>;
+
+    const now = new Date().toISOString();
+    let markedCount = 0;
+    if (unreadRows.length > 0) {
+      markedCount = this.withTransaction(() => {
+        const stmt = this.db.prepare(
+          `INSERT OR IGNORE INTO notification_reads (id, notification_id, player_id, read_at)
+           VALUES (?, ?, ?, ?)`,
+        );
+        let count = 0;
+        for (const row of unreadRows) {
+          const res = stmt.run(crypto.randomUUID(), row.id, playerId, now);
+          count += Number(res.changes);
+        }
+        return count;
+      });
+    }
+
+    return {
+      markedCount,
+      unreadCount: this.getStudentUnreadNotificationCount(playerId),
+    };
+  }
+
+  getAdminNotificationStats(): AdminNotificationStats {
+    const row = this.db
+      .prepare(
+        `SELECT
+          COUNT(*) AS total,
+          SUM(CASE WHEN status = 'published' THEN 1 ELSE 0 END) AS published_count,
+          SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) AS draft_count,
+          SUM(CASE WHEN is_pinned = 1 THEN 1 ELSE 0 END) AS pinned_count
+         FROM notifications`,
+      )
+      .get() as
+      | {
+          total: number;
+          published_count: number | null;
+          draft_count: number | null;
+          pinned_count: number | null;
+        }
+      | undefined;
+    const readsRow = this.db
+      .prepare('SELECT COUNT(*) AS total_reads FROM notification_reads')
+      .get() as { total_reads: number } | undefined;
+    return {
+      total: Number(row?.total ?? 0),
+      publishedCount: Number(row?.published_count ?? 0),
+      draftCount: Number(row?.draft_count ?? 0),
+      pinnedCount: Number(row?.pinned_count ?? 0),
+      totalReads: Number(readsRow?.total_reads ?? 0),
+    };
+  }
+
+  listAdminNotifications(
+    filter: {
+      search?: string;
+      priority?: NotificationPriority | 'all';
+      status?: NotificationStatus | 'all';
+      target?: NotificationTarget | 'all';
+      limit?: number;
+    } = {},
+  ): AdminNotificationsListResponse {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (filter.priority && filter.priority !== 'all') {
+      clauses.push('n.priority = ?');
+      params.push(filter.priority);
+    }
+    if (filter.status && filter.status !== 'all') {
+      clauses.push('n.status = ?');
+      params.push(filter.status);
+    }
+    if (filter.target && filter.target !== 'all') {
+      clauses.push('n.target = ?');
+      params.push(filter.target);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filter.limit ?? 200, 1), 500);
+    const rawRows = this.db
+      .prepare(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at,
+                COUNT(r.id) AS read_count
+         FROM notifications n
+         LEFT JOIN notification_reads r ON r.notification_id = n.id
+         ${whereSql}
+         GROUP BY n.id
+         ORDER BY n.is_pinned DESC, n.created_at DESC`,
+      )
+      .all(...params) as unknown as AdminNotificationRow[];
+
+    let items = rawRows.map((r) => this.rowToAdminNotification(r));
+    const q = filter.search?.trim().toLowerCase();
+    if (q) {
+      items = items.filter((item) => item.title.toLowerCase().includes(q));
+    }
+
+    return {
+      items: items.slice(0, limit),
+      stats: this.getAdminNotificationStats(),
+    };
+  }
+
+  getAdminNotificationById(id: string): AdminNotificationItem | null {
+    const row = this.db
+      .prepare(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at,
+                COUNT(r.id) AS read_count
+         FROM notifications n
+         LEFT JOIN notification_reads r ON r.notification_id = n.id
+         WHERE n.id = ?
+         GROUP BY n.id`,
+      )
+      .get(id) as unknown as AdminNotificationRow | undefined;
+    return row ? this.rowToAdminNotification(row) : null;
+  }
+
+  createNotification(input: {
+    title: string;
+    content: string;
+    priority: NotificationPriority;
+    target: NotificationTarget;
+    status: NotificationStatus;
+    isPinned: boolean;
+  }): AdminNotificationItem {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const publishedAt = input.status === 'published' ? now : null;
+    this.db
+      .prepare(
+        `INSERT INTO notifications (
+          id, title, content, priority, target, status, is_pinned, created_at, updated_at, published_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        input.title,
+        input.content,
+        input.priority,
+        input.target,
+        input.status,
+        input.isPinned ? 1 : 0,
+        now,
+        now,
+        publishedAt,
+      );
+    return {
+      id,
+      title: input.title,
+      content: input.content,
+      priority: input.priority,
+      target: input.target,
+      status: input.status,
+      isPinned: input.isPinned,
+      readCount: 0,
+      createdAt: now,
+      updatedAt: now,
+      publishedAt,
+    };
+  }
+
+  updateNotification(
+    id: string,
+    input: {
+      title: string;
+      content: string;
+      priority: NotificationPriority;
+      target: NotificationTarget;
+      status: NotificationStatus;
+      isPinned: boolean;
+    },
+  ): AdminNotificationItem | null {
+    const existing = this.getAdminNotificationById(id);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const publishedAt =
+      input.status === 'published' ? (existing.publishedAt ?? now) : null;
+    this.db
+      .prepare(
+        `UPDATE notifications
+         SET title = ?, content = ?, priority = ?, target = ?, status = ?, is_pinned = ?,
+             updated_at = ?, published_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        input.title,
+        input.content,
+        input.priority,
+        input.target,
+        input.status,
+        input.isPinned ? 1 : 0,
+        now,
+        publishedAt,
+        id,
+      );
+    return this.getAdminNotificationById(id);
+  }
+
+  setNotificationPinned(id: string, isPinned: boolean): AdminNotificationItem | null {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare('UPDATE notifications SET is_pinned = ?, updated_at = ? WHERE id = ?')
+      .run(isPinned ? 1 : 0, now, id);
+    if (Number(res.changes) === 0) return null;
+    return this.getAdminNotificationById(id);
+  }
+
+  deleteNotification(id: string): boolean {
+    const res = this.db.prepare('DELETE FROM notifications WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 }

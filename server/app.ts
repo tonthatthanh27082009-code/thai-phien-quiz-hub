@@ -11,6 +11,7 @@ import { createAttemptsRouter } from './routes/attempts.js';
 import { createFeedbackRouter } from './routes/feedback.js';
 import { createKnowledgeRouter } from './routes/knowledge.js';
 import { createLeaderboardRouter } from './routes/leaderboard.js';
+import { createNotificationsRouter } from './routes/notifications.js';
 import { createSessionRouter } from './routes/session.js';
 import type { QuizStoreLike } from './storeInterface.js';
 
@@ -125,6 +126,7 @@ export function createApp(config: AppConfig = {}): {
   app.use('/api/knowledge', createKnowledgeRouter(store, sessionSecret));
   app.use('/api/leaderboard', createLeaderboardRouter(store, sessionSecret));
   app.use('/api/feedback', createFeedbackRouter(store, sessionSecret));
+  app.use('/api/notifications', createNotificationsRouter(store, sessionSecret));
   app.use('/api/admin', createAdminRouter(store, sessionSecret));
 
   app.use('/api', (_req, res) => {

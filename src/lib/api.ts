@@ -4,6 +4,9 @@ import type {
   AdminFeedbackStats,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
+  AdminNotificationItem,
+  AdminNotificationsListResponse,
+  AdminNotificationStats,
   AnswerQuestionResponse,
   AnswersMap,
   AttemptSummary,
@@ -23,6 +26,9 @@ import type {
   LeaderboardEntry,
   LeaderboardPeriod,
   LessonId,
+  NotificationPriority,
+  NotificationStatus,
+  NotificationTarget,
   PlayerSession,
   Question,
   QuestionSource,
@@ -30,6 +36,8 @@ import type {
   QuestionTypeFilter,
   ReviewStatus,
   ScoringConfig,
+  StudentNotificationItem,
+  StudentNotificationsResponse,
   SubjectCounts,
   SubjectId,
   SubmittedAttemptResponse,
@@ -503,6 +511,99 @@ export const api = {
   deleteAdminFeedback: (id: string) =>
     requestJson<{ ok: true; stats: AdminFeedbackStats }>(
       `/api/admin/feedback/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Student Notifications
+  getStudentNotifications: (limit = 50) =>
+    requestJson<StudentNotificationsResponse>(`/api/notifications?limit=${limit}`),
+
+  getUnreadNotificationCount: () =>
+    requestJson<{ unreadCount: number }>('/api/notifications/unread-count'),
+
+  getStudentNotificationDetail: (id: string) =>
+    requestJson<{ notification: StudentNotificationItem }>(
+      `/api/notifications/${encodeURIComponent(id)}`,
+    ),
+
+  markNotificationRead: (id: string) =>
+    requestJson<{ ok: true; readAt: string; unreadCount: number }>(
+      `/api/notifications/${encodeURIComponent(id)}/read`,
+      { method: 'POST' },
+    ),
+
+  markAllNotificationsRead: () =>
+    requestJson<{ ok: true; markedCount: number; unreadCount: number }>(
+      '/api/notifications/read-all',
+      { method: 'POST' },
+    ),
+
+  // Admin Notifications Management
+  getAdminNotificationStats: () =>
+    requestJson<{ stats: AdminNotificationStats }>('/api/admin/notifications/stats'),
+
+  getAdminNotifications: (params: {
+    search?: string;
+    priority?: NotificationPriority | 'all';
+    status?: NotificationStatus | 'all';
+    target?: NotificationTarget | 'all';
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+    if (params.priority && params.priority !== 'all') qs.set('priority', params.priority);
+    if (params.status && params.status !== 'all') qs.set('status', params.status);
+    if (params.target && params.target !== 'all') qs.set('target', params.target);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return requestJson<AdminNotificationsListResponse>(`/api/admin/notifications${suffix}`);
+  },
+
+  createAdminNotification: (payload: {
+    title: string;
+    content: string;
+    priority: NotificationPriority;
+    target: NotificationTarget;
+    status: NotificationStatus;
+    isPinned: boolean;
+  }) =>
+    requestJson<{ notification: AdminNotificationItem; stats: AdminNotificationStats }>(
+      '/api/admin/notifications',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  updateAdminNotification: (
+    id: string,
+    payload: {
+      title: string;
+      content: string;
+      priority: NotificationPriority;
+      target: NotificationTarget;
+      status: NotificationStatus;
+      isPinned: boolean;
+    },
+  ) =>
+    requestJson<{ notification: AdminNotificationItem; stats: AdminNotificationStats }>(
+      `/api/admin/notifications/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  pinAdminNotification: (id: string, isPinned: boolean) =>
+    requestJson<{ notification: AdminNotificationItem; stats: AdminNotificationStats }>(
+      `/api/admin/notifications/${encodeURIComponent(id)}/pin`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isPinned }),
+      },
+    ),
+
+  deleteAdminNotification: (id: string) =>
+    requestJson<{ ok: true; stats: AdminNotificationStats }>(
+      `/api/admin/notifications/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
 };

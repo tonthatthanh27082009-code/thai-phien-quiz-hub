@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   FEEDBACK_LIMITS,
+  NOTIFICATION_LIMITS,
   validateGoogleDriveUrl,
   type FeedbackCategory,
   type FeedbackStatus,
@@ -8,6 +9,9 @@ import {
   type HistoryLessonId,
   type LessonId,
   type McqOptionKey,
+  type NotificationPriority,
+  type NotificationStatus,
+  type NotificationTarget,
   type Question,
   type StatementKey,
   type SubjectId,
@@ -244,6 +248,68 @@ export const feedbackStatusUpdateSchema = z.object({
   status: z.enum(FEEDBACK_STATUS_VALUES, {
     errorMap: () => ({ message: 'Trạng thái xử lý không hợp lệ.' }),
   }),
+});
+
+export const NOTIFICATION_PRIORITY_VALUES: [NotificationPriority, ...NotificationPriority[]] = [
+  'normal',
+  'important',
+  'urgent',
+];
+
+export const NOTIFICATION_TARGET_VALUES: [NotificationTarget, ...NotificationTarget[]] = [
+  'all',
+  'lich-su-12',
+  'dia-ly-12',
+];
+
+export const NOTIFICATION_STATUS_VALUES: [NotificationStatus, ...NotificationStatus[]] = [
+  'draft',
+  'published',
+];
+
+export const notificationPayloadSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(
+      NOTIFICATION_LIMITS.titleMin,
+      `Tiêu đề thông báo cần ít nhất ${NOTIFICATION_LIMITS.titleMin} kí tự.`,
+    )
+    .max(
+      NOTIFICATION_LIMITS.titleMax,
+      `Tiêu đề thông báo tối đa ${NOTIFICATION_LIMITS.titleMax} kí tự.`,
+    ),
+  content: z
+    .string()
+    .trim()
+    .min(
+      NOTIFICATION_LIMITS.contentMin,
+      `Nội dung thông báo cần ít nhất ${NOTIFICATION_LIMITS.contentMin} kí tự.`,
+    )
+    .max(
+      NOTIFICATION_LIMITS.contentMax,
+      `Nội dung thông báo tối đa ${NOTIFICATION_LIMITS.contentMax} kí tự.`,
+    ),
+  priority: z
+    .enum(NOTIFICATION_PRIORITY_VALUES, {
+      errorMap: () => ({ message: 'Mức độ ưu tiên không hợp lệ.' }),
+    })
+    .default('normal'),
+  target: z
+    .enum(NOTIFICATION_TARGET_VALUES, {
+      errorMap: () => ({ message: 'Đối tượng nhận thông báo không hợp lệ.' }),
+    })
+    .default('all'),
+  status: z
+    .enum(NOTIFICATION_STATUS_VALUES, {
+      errorMap: () => ({ message: 'Trạng thái thông báo không hợp lệ.' }),
+    })
+    .default('draft'),
+  isPinned: z.boolean().optional().default(false),
+});
+
+export const notificationPinSchema = z.object({
+  isPinned: z.boolean(),
 });
 
 export const answersBodySchema = z.object({

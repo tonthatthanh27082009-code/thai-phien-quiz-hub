@@ -11,6 +11,13 @@ export function createKnowledgeRouter(store: QuizStoreLike, sessionSecret: strin
     const rawSubject = String(req.query.subject ?? 'lich-su-12');
     const subject: SubjectId = rawSubject === 'dia-ly-12' ? 'dia-ly-12' : 'lich-su-12';
     const playerId = readPlayerIdFromRequest(req, sessionSecret);
+    if (playerId && (await store.getPlayer(playerId))) {
+      try {
+        await store.recordPlayerSubjectActivity(playerId, subject);
+      } catch {
+        // Non-critical activity recording; never block student study flow
+      }
+    }
     const data = await store.getKnowledgeHub(subject, playerId);
     res.json(data);
   });
@@ -21,6 +28,13 @@ export function createKnowledgeRouter(store: QuizStoreLike, sessionSecret: strin
     if (!lesson) {
       res.status(404).json({ error: 'Không tìm thấy bài học hoặc bài học chưa được công khai.' });
       return;
+    }
+    if (playerId && (await store.getPlayer(playerId))) {
+      try {
+        await store.recordPlayerSubjectActivity(playerId, lesson.subject);
+      } catch {
+        // Non-critical activity recording
+      }
     }
     res.json({ lesson });
   });

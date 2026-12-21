@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
 import {
+  buildNotificationPreview,
   DEFAULT_SCORING_CONFIG,
   type ActiveAttemptResponse,
   type AdminFeedbackListResponse,
   type AdminFeedbackStats,
   type AdminKnowledgeLesson,
   type AdminLeaderboardPlayerSummary,
+  type AdminNotificationItem,
+  type AdminNotificationsListResponse,
+  type AdminNotificationStats,
   type AnswerQuestionResponse,
   type AnswersMap,
   type AttemptSummary,
@@ -28,6 +32,9 @@ import {
   type LeaderboardPeriod,
   type LessonId,
   type LessonQuestionCounts,
+  type NotificationPriority,
+  type NotificationStatus,
+  type NotificationTarget,
   type PlayerSession,
   type Question,
   type QuestionSource,
@@ -35,6 +42,8 @@ import {
   type QuestionTypeFilter,
   type ReviewStatus,
   type ScoringConfig,
+  type StudentNotificationItem,
+  type StudentNotificationsResponse,
   type SubjectCounts,
   type SubjectId,
   type SubmittedAttemptResponse,
@@ -178,6 +187,27 @@ interface FeedbackRow {
   updated_at: Date | string;
 }
 
+interface NotificationRow {
+  id: string;
+  title: string;
+  content: string;
+  priority: string;
+  target: string;
+  status: string;
+  is_pinned: boolean | number;
+  created_at: Date | string;
+  updated_at: Date | string;
+  published_at: Date | string | null;
+}
+
+interface AdminNotificationRow extends NotificationRow {
+  read_count: string | number;
+}
+
+interface StudentNotificationRow extends NotificationRow {
+  read_at: Date | string | null;
+}
+
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 function getPeriodStartIso(period: LeaderboardPeriod, nowMs = Date.now()): string | null {
@@ -293,6 +323,47 @@ function escapeSqlLikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
+function toIsoStringSafe(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function rowToAdminNotification(row: AdminNotificationRow): AdminNotificationItem {
+  return {
+    id: row.id,
+    title: row.title,
+    content: row.content,
+    priority: row.priority as NotificationPriority,
+    target: row.target as NotificationTarget,
+    status: row.status as NotificationStatus,
+    isPinned: Boolean(row.is_pinned),
+    readCount: Number(row.read_count ?? 0),
+    createdAt: toIsoStringSafe(row.created_at),
+    updatedAt: toIsoStringSafe(row.updated_at),
+    publishedAt: row.published_at ? toIsoStringSafe(row.published_at) : null,
+  };
+}
+
+function rowToStudentNotification(row: StudentNotificationRow): StudentNotificationItem {
+  const createdAt = toIsoStringSafe(row.created_at);
+  const publishedAt = row.published_at ? toIsoStringSafe(row.published_at) : createdAt;
+  const readAt = row.read_at ? toIsoStringSafe(row.read_at) : null;
+  return {
+    id: row.id,
+    title: row.title,
+    content: row.content,
+    preview: buildNotificationPreview(row.content),
+    priority: row.priority as NotificationPriority,
+    target: row.target as NotificationTarget,
+    isPinned: Boolean(row.is_pinned),
+    authorName: 'Quản trị viên',
+    publishedAt,
+    createdAt,
+    updatedAt: toIsoStringSafe(row.updated_at),
+    isRead: Boolean(readAt),
+    readAt,
+  };
+}
+
 export function buildPgPoolConfig(databaseUrl: string) {
   const isLocal =
     databaseUrl.includes('localhost') ||
@@ -322,6 +393,7 @@ export class PgQuizStore implements QuizStoreLike {
   private readonly pool: Pool;
   private readonly options: PgQuizStoreOptions;
   private initialized = false;
+  private readonly subjectActivityCache = new Set<string>();
 
   constructor(options: PgQuizStoreOptions) {
     this.options = options;
@@ -550,6 +622,53 @@ export class PgQuizStore implements QuizStoreLike {
         ON student_feedback (subject, category, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_student_feedback_player_created
         ON student_feedback (player_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL CHECK (char_length(title) BETWEEN 3 AND 160),
+        content TEXT NOT NULL CHECK (char_length(content) BETWEEN 5 AND 5000),
+        priority TEXT NOT NULL DEFAULT 'normal' CHECK (
+          priority IN ('normal', 'important', 'urgent')
+        ),
+        target TEXT NOT NULL DEFAULT 'all' CHECK (
+          target IN ('all', 'lich-su-12', 'dia-ly-12')
+        ),
+        status TEXT NOT NULL DEFAULT 'draft' CHECK (
+          status IN ('draft', 'published')
+        ),
+        is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        published_at TIMESTAMPTZ
+      );
+
+      CREATE TABLE IF NOT EXISTS notification_reads (
+        id TEXT PRIMARY KEY,
+        notification_id TEXT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+        player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+        read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CONSTRAINT uq_notification_reads_notif_player UNIQUE (notification_id, player_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS player_subject_activity (
+        player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12')),
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (player_id, subject)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_notifications_published_feed
+        ON notifications (status, is_pinned DESC, published_at DESC, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_target_status
+        ON notifications (target, status, published_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notifications_priority_status
+        ON notifications (priority, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_notification_reads_player
+        ON notification_reads (player_id, notification_id);
+      CREATE INDEX IF NOT EXISTS idx_notification_reads_notification
+        ON notification_reads (notification_id);
+      CREATE INDEX IF NOT EXISTS idx_player_subject_activity_subject
+        ON player_subject_activity (subject, player_id);
     `);
     } finally {
       if (migrationPool) {
@@ -2642,6 +2761,369 @@ export class PgQuizStore implements QuizStoreLike {
 
   async deleteFeedback(id: string): Promise<boolean> {
     const res = await this.pool.query('DELETE FROM student_feedback WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  // ==================== NOTIFICATIONS & SUBJECT ACTIVITY ====================
+  async recordPlayerSubjectActivity(playerId: string, subject: SubjectId): Promise<void> {
+    const cacheKey = `${playerId}:${subject}`;
+    if (this.subjectActivityCache.has(cacheKey)) {
+      return;
+    }
+    if (this.subjectActivityCache.size >= 5000) {
+      this.subjectActivityCache.clear();
+    }
+    await this.pool.query(
+      `INSERT INTO player_subject_activity (player_id, subject, last_active_at)
+       VALUES ($1, $2, NOW())
+       ON CONFLICT (player_id, subject) DO NOTHING`,
+      [playerId, subject],
+    );
+    this.subjectActivityCache.add(cacheKey);
+  }
+
+  async getPlayerEligibleNotificationTargets(playerId: string): Promise<NotificationTarget[]> {
+    const res = await this.pool.query<{ subject: string }>(
+      `SELECT subject FROM player_subject_activity WHERE player_id = $1
+       UNION
+       SELECT subject FROM attempts WHERE player_id = $1
+       UNION
+       SELECT kl.subject
+       FROM player_lesson_progress plp
+       JOIN knowledge_lessons kl ON kl.id = plp.lesson_id
+       WHERE plp.player_id = $1
+       UNION
+       SELECT subject
+       FROM student_feedback
+       WHERE player_id = $1 AND subject IN ('lich-su-12', 'dia-ly-12')`,
+      [playerId],
+    );
+    const targets: NotificationTarget[] = ['all'];
+    for (const row of res.rows) {
+      if (row.subject === 'lich-su-12' || row.subject === 'dia-ly-12') {
+        if (!targets.includes(row.subject)) {
+          targets.push(row.subject);
+        }
+      }
+    }
+    return targets;
+  }
+
+  async getStudentUnreadNotificationCount(playerId: string): Promise<number> {
+    const eligibleTargets = await this.getPlayerEligibleNotificationTargets(playerId);
+    const res = await this.pool.query<{ total: string }>(
+      `SELECT COUNT(*) AS total
+       FROM notifications n
+       WHERE n.status = 'published'
+         AND n.target = ANY($1::text[])
+         AND NOT EXISTS (
+           SELECT 1 FROM notification_reads r
+           WHERE r.notification_id = n.id AND r.player_id = $2
+         )`,
+      [eligibleTargets, playerId],
+    );
+    return Number(res.rows[0]?.total ?? 0);
+  }
+
+  async listStudentNotifications(
+    playerId: string,
+    limit = 50,
+  ): Promise<StudentNotificationsResponse> {
+    const eligibleTargets = await this.getPlayerEligibleNotificationTargets(playerId);
+    const clampedLimit = Math.min(Math.max(limit, 1), 100);
+    const [rowsRes, unreadRes] = await Promise.all([
+      this.pool.query<StudentNotificationRow>(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at, r.read_at
+         FROM notifications n
+         LEFT JOIN notification_reads r
+           ON r.notification_id = n.id AND r.player_id = $2
+         WHERE n.status = 'published'
+           AND n.target = ANY($1::text[])
+         ORDER BY n.is_pinned DESC, COALESCE(n.published_at, n.created_at) DESC, n.created_at DESC
+         LIMIT $3`,
+        [eligibleTargets, playerId, clampedLimit],
+      ),
+      this.pool.query<{ total: string }>(
+        `SELECT COUNT(*) AS total
+         FROM notifications n
+         WHERE n.status = 'published'
+           AND n.target = ANY($1::text[])
+           AND NOT EXISTS (
+             SELECT 1 FROM notification_reads r
+             WHERE r.notification_id = n.id AND r.player_id = $2
+           )`,
+        [eligibleTargets, playerId],
+      ),
+    ]);
+    return {
+      items: rowsRes.rows.map(rowToStudentNotification),
+      unreadCount: Number(unreadRes.rows[0]?.total ?? 0),
+    };
+  }
+
+  async getStudentNotificationDetail(
+    playerId: string,
+    notificationId: string,
+  ): Promise<StudentNotificationItem | null> {
+    const eligibleTargets = await this.getPlayerEligibleNotificationTargets(playerId);
+    const res = await this.pool.query<StudentNotificationRow>(
+      `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+              n.created_at, n.updated_at, n.published_at, r.read_at
+       FROM notifications n
+       LEFT JOIN notification_reads r
+         ON r.notification_id = n.id AND r.player_id = $2
+       WHERE n.id = $1
+         AND n.status = 'published'
+         AND n.target = ANY($3::text[])`,
+      [notificationId, playerId, eligibleTargets],
+    );
+    return res.rows[0] ? rowToStudentNotification(res.rows[0]) : null;
+  }
+
+  async markNotificationRead(
+    playerId: string,
+    notificationId: string,
+  ): Promise<{ ok: true; readAt: string; unreadCount: number } | { ok: false }> {
+    const eligibleTargets = await this.getPlayerEligibleNotificationTargets(playerId);
+    const check = await this.pool.query<{ id: string }>(
+      `SELECT id FROM notifications
+       WHERE id = $1 AND status = 'published' AND target = ANY($2::text[])`,
+      [notificationId, eligibleTargets],
+    );
+    if (check.rows.length === 0) {
+      return { ok: false };
+    }
+    await this.pool.query(
+      `INSERT INTO notification_reads (id, notification_id, player_id, read_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (notification_id, player_id) DO NOTHING`,
+      [crypto.randomUUID(), notificationId, playerId],
+    );
+    const [readRowRes, unreadCount] = await Promise.all([
+      this.pool.query<{ read_at: Date | string }>(
+        'SELECT read_at FROM notification_reads WHERE notification_id = $1 AND player_id = $2',
+        [notificationId, playerId],
+      ),
+      this.getStudentUnreadNotificationCount(playerId),
+    ]);
+    const readAt = readRowRes.rows[0]?.read_at
+      ? toIsoStringSafe(readRowRes.rows[0].read_at)
+      : new Date().toISOString();
+    return { ok: true, readAt, unreadCount };
+  }
+
+  async markAllNotificationsRead(
+    playerId: string,
+  ): Promise<{ markedCount: number; unreadCount: number }> {
+    const eligibleTargets = await this.getPlayerEligibleNotificationTargets(playerId);
+    const unreadIdsRes = await this.pool.query<{ id: string }>(
+      `SELECT n.id
+       FROM notifications n
+       WHERE n.status = 'published'
+         AND n.target = ANY($1::text[])
+         AND NOT EXISTS (
+           SELECT 1 FROM notification_reads r
+           WHERE r.notification_id = n.id AND r.player_id = $2
+         )`,
+      [eligibleTargets, playerId],
+    );
+
+    let markedCount = 0;
+    if (unreadIdsRes.rows.length > 0) {
+      markedCount = await this.withTransaction(async (client) => {
+        let count = 0;
+        for (const row of unreadIdsRes.rows) {
+          const ins = await client.query(
+            `INSERT INTO notification_reads (id, notification_id, player_id, read_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (notification_id, player_id) DO NOTHING`,
+            [crypto.randomUUID(), row.id, playerId],
+          );
+          count += ins.rowCount ?? 0;
+        }
+        return count;
+      });
+    }
+
+    const unreadCount = await this.getStudentUnreadNotificationCount(playerId);
+    return { markedCount, unreadCount };
+  }
+
+  async getAdminNotificationStats(): Promise<AdminNotificationStats> {
+    const [notifRes, readsRes] = await Promise.all([
+      this.pool.query<{
+        total: string;
+        published_count: string;
+        draft_count: string;
+        pinned_count: string;
+      }>(
+        `SELECT
+          COUNT(*) AS total,
+          COUNT(*) FILTER (WHERE status = 'published') AS published_count,
+          COUNT(*) FILTER (WHERE status = 'draft') AS draft_count,
+          COUNT(*) FILTER (WHERE is_pinned = TRUE) AS pinned_count
+         FROM notifications`,
+      ),
+      this.pool.query<{ total_reads: string }>('SELECT COUNT(*) AS total_reads FROM notification_reads'),
+    ]);
+    const row = notifRes.rows[0];
+    return {
+      total: Number(row?.total ?? 0),
+      publishedCount: Number(row?.published_count ?? 0),
+      draftCount: Number(row?.draft_count ?? 0),
+      pinnedCount: Number(row?.pinned_count ?? 0),
+      totalReads: Number(readsRes.rows[0]?.total_reads ?? 0),
+    };
+  }
+
+  async listAdminNotifications(
+    filter: {
+      search?: string;
+      priority?: NotificationPriority | 'all';
+      status?: NotificationStatus | 'all';
+      target?: NotificationTarget | 'all';
+      limit?: number;
+    } = {},
+  ): Promise<AdminNotificationsListResponse> {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filter.priority && filter.priority !== 'all') {
+      params.push(filter.priority);
+      clauses.push(`n.priority = $${params.length}`);
+    }
+    if (filter.status && filter.status !== 'all') {
+      params.push(filter.status);
+      clauses.push(`n.status = $${params.length}`);
+    }
+    if (filter.target && filter.target !== 'all') {
+      params.push(filter.target);
+      clauses.push(`n.target = $${params.length}`);
+    }
+    if (filter.search && filter.search.trim()) {
+      const pattern = `%${escapeSqlLikePattern(filter.search.trim())}%`;
+      params.push(pattern);
+      clauses.push(`n.title ILIKE $${params.length} ESCAPE '\\'`);
+    }
+
+    const limit = Math.min(Math.max(filter.limit ?? 200, 1), 500);
+    params.push(limit);
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+
+    const [rowsRes, stats] = await Promise.all([
+      this.pool.query<AdminNotificationRow>(
+        `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+                n.created_at, n.updated_at, n.published_at,
+                COUNT(r.id) AS read_count
+         FROM notifications n
+         LEFT JOIN notification_reads r ON r.notification_id = n.id
+         ${whereSql}
+         GROUP BY n.id
+         ORDER BY n.is_pinned DESC, n.created_at DESC
+         LIMIT $${params.length}`,
+        params,
+      ),
+      this.getAdminNotificationStats(),
+    ]);
+
+    return {
+      items: rowsRes.rows.map(rowToAdminNotification),
+      stats,
+    };
+  }
+
+  async getAdminNotificationById(id: string): Promise<AdminNotificationItem | null> {
+    const res = await this.pool.query<AdminNotificationRow>(
+      `SELECT n.id, n.title, n.content, n.priority, n.target, n.status, n.is_pinned,
+              n.created_at, n.updated_at, n.published_at,
+              COUNT(r.id) AS read_count
+       FROM notifications n
+       LEFT JOIN notification_reads r ON r.notification_id = n.id
+       WHERE n.id = $1
+       GROUP BY n.id`,
+      [id],
+    );
+    return res.rows[0] ? rowToAdminNotification(res.rows[0]) : null;
+  }
+
+  async createNotification(input: {
+    title: string;
+    content: string;
+    priority: NotificationPriority;
+    target: NotificationTarget;
+    status: NotificationStatus;
+    isPinned: boolean;
+  }): Promise<AdminNotificationItem> {
+    const id = crypto.randomUUID();
+    const res = await this.pool.query<NotificationRow>(
+      `INSERT INTO notifications (
+        id, title, content, priority, target, status, is_pinned, created_at, updated_at, published_at
+      ) VALUES (
+        $1, $2, $3, $4, $5, $6, $7, NOW(), NOW(),
+        CASE WHEN $6 = 'published' THEN NOW() ELSE NULL END
+      )
+      RETURNING *`,
+      [id, input.title, input.content, input.priority, input.target, input.status, input.isPinned],
+    );
+    return rowToAdminNotification({ ...res.rows[0], read_count: 0 });
+  }
+
+  async updateNotification(
+    id: string,
+    input: {
+      title: string;
+      content: string;
+      priority: NotificationPriority;
+      target: NotificationTarget;
+      status: NotificationStatus;
+      isPinned: boolean;
+    },
+  ): Promise<AdminNotificationItem | null> {
+    // Deliberately preserves existing notification_reads so users who already read stay read.
+    const res = await this.pool.query<{ id: string }>(
+      `UPDATE notifications
+       SET title = $1,
+           content = $2,
+           priority = $3,
+           target = $4,
+           status = $5,
+           is_pinned = $6,
+           updated_at = NOW(),
+           published_at = CASE
+             WHEN $5 = 'published' THEN COALESCE(published_at, NOW())
+             ELSE NULL
+           END
+       WHERE id = $7
+       RETURNING id`,
+      [
+        input.title,
+        input.content,
+        input.priority,
+        input.target,
+        input.status,
+        input.isPinned,
+        id,
+      ],
+    );
+    if (res.rows.length === 0) return null;
+    return this.getAdminNotificationById(id);
+  }
+
+  async setNotificationPinned(
+    id: string,
+    isPinned: boolean,
+  ): Promise<AdminNotificationItem | null> {
+    const res = await this.pool.query<{ id: string }>(
+      'UPDATE notifications SET is_pinned = $1, updated_at = NOW() WHERE id = $2 RETURNING id',
+      [isPinned, id],
+    );
+    if (res.rows.length === 0) return null;
+    return this.getAdminNotificationById(id);
+  }
+
+  async deleteNotification(id: string): Promise<boolean> {
+    const res = await this.pool.query('DELETE FROM notifications WHERE id = $1', [id]);
     return (res.rowCount ?? 0) > 0;
   }
 }

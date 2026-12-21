@@ -22,6 +22,9 @@ import type {
   FeedbackStatus,
   FeedbackSubject,
   LessonId,
+  NotificationPriority,
+  NotificationStatus,
+  NotificationTarget,
   QuestionSource,
   QuestionType,
   ReviewStatus,
@@ -39,6 +42,11 @@ import {
   knowledgeLessonPayloadSchema,
   knowledgeReorderSchema,
   knowledgeStatusChangeSchema,
+  NOTIFICATION_PRIORITY_VALUES,
+  NOTIFICATION_STATUS_VALUES,
+  NOTIFICATION_TARGET_VALUES,
+  notificationPayloadSchema,
+  notificationPinSchema,
   questionPayloadSchema,
 } from '../validation.js';
 
@@ -547,6 +555,94 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       return;
     }
     const stats = await store.getFeedbackStats();
+    res.json({ ok: true, stats });
+  });
+
+  // ==================== ADMIN NOTIFICATIONS MANAGEMENT ====================
+  router.get('/notifications/stats', async (_req, res) => {
+    const stats = await store.getAdminNotificationStats();
+    res.json({ stats });
+  });
+
+  router.get('/notifications', async (req, res) => {
+    const rawPriority = String(req.query.priority ?? 'all');
+    const priority: NotificationPriority | 'all' = (
+      NOTIFICATION_PRIORITY_VALUES as readonly string[]
+    ).includes(rawPriority)
+      ? (rawPriority as NotificationPriority)
+      : 'all';
+
+    const rawStatus = String(req.query.status ?? 'all');
+    const status: NotificationStatus | 'all' = (
+      NOTIFICATION_STATUS_VALUES as readonly string[]
+    ).includes(rawStatus)
+      ? (rawStatus as NotificationStatus)
+      : 'all';
+
+    const rawTarget = String(req.query.target ?? 'all');
+    const target: NotificationTarget | 'all' = (
+      NOTIFICATION_TARGET_VALUES as readonly string[]
+    ).includes(rawTarget)
+      ? (rawTarget as NotificationTarget)
+      : 'all';
+
+    const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
+    const data = await store.listAdminNotifications({ search, priority, status, target });
+    res.json(data);
+  });
+
+  router.post('/notifications', async (req, res) => {
+    const parsed = notificationPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dữ liệu thông báo không hợp lệ.',
+      });
+      return;
+    }
+    const notification = await store.createNotification(parsed.data);
+    const stats = await store.getAdminNotificationStats();
+    res.status(201).json({ notification, stats });
+  });
+
+  router.put('/notifications/:id', async (req, res) => {
+    const parsed = notificationPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dữ liệu cập nhật thông báo không hợp lệ.',
+      });
+      return;
+    }
+    const notification = await store.updateNotification(req.params.id, parsed.data);
+    if (!notification) {
+      res.status(404).json({ error: 'Không tìm thấy thông báo cần chỉnh sửa.' });
+      return;
+    }
+    const stats = await store.getAdminNotificationStats();
+    res.json({ notification, stats });
+  });
+
+  router.patch('/notifications/:id/pin', async (req, res) => {
+    const parsed = notificationPinSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Giá trị trạng thái ghim không hợp lệ.' });
+      return;
+    }
+    const notification = await store.setNotificationPinned(req.params.id, parsed.data.isPinned);
+    if (!notification) {
+      res.status(404).json({ error: 'Không tìm thấy thông báo.' });
+      return;
+    }
+    const stats = await store.getAdminNotificationStats();
+    res.json({ notification, stats });
+  });
+
+  router.delete('/notifications/:id', async (req, res) => {
+    const deleted = await store.deleteNotification(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Không tìm thấy thông báo cần xóa.' });
+      return;
+    }
+    const stats = await store.getAdminNotificationStats();
     res.json({ ok: true, stats });
   });
 

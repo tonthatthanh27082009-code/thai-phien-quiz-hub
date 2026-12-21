@@ -56,6 +56,11 @@ export function createAttemptsRouter(store: QuizStoreLike, sessionSecret: string
           knowledgeLessonId: parsed.data.knowledgeLessonId ?? null,
         },
       );
+      try {
+        await store.recordPlayerSubjectActivity(player.playerId, parsed.data.subject);
+      } catch {
+        // Non-critical subject activity recording
+      }
       res.status(201).json(attempt);
     } catch (err) {
       res.status(400).json({

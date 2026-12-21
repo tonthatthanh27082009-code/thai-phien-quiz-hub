@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Bell,
   BookOpen,
   CheckCircle2,
   Download,
@@ -44,6 +45,7 @@ import {
 } from '@shared/types';
 import { AdminFeedbackSection } from '../components/AdminFeedbackSection';
 import { AdminKnowledgeSection } from '../components/AdminKnowledgeSection';
+import { AdminNotificationsSection } from '../components/AdminNotificationsSection';
 import { ImportQuestionsModal } from '../components/ImportQuestionsModal';
 import { QuestionFormModal } from '../components/QuestionFormModal';
 import { api, ApiError, type BankStats } from '../lib/api';
@@ -64,7 +66,7 @@ export function AdminPage() {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
-    'bank' | 'knowledge' | 'leaderboard' | 'feedback' | 'settings'
+    'bank' | 'knowledge' | 'leaderboard' | 'feedback' | 'notifications' | 'settings'
   >('bank');
   const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -536,6 +538,22 @@ export function AdminPage() {
               type="button"
               onClick={() => {
                 setNotice(null);
+                setErrorMsg(null);
+                setActiveTab('notifications');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
+                activeTab === 'notifications'
+                  ? 'bg-accent text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Bell className="h-4 w-4" />
+              Quản lý thông báo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
                 setActiveTab('settings');
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
@@ -582,6 +600,14 @@ export function AdminPage() {
             onError={setErrorMsg}
             onUnauthorized={handleAdminUnauthorized}
             onStatsChange={handleFeedbackStatsChange}
+          />
+        )}
+
+        {activeTab === 'notifications' && (
+          <AdminNotificationsSection
+            onNotice={setNotice}
+            onError={setErrorMsg}
+            onUnauthorized={handleAdminUnauthorized}
           />
         )}
 

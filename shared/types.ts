@@ -757,3 +757,109 @@ export interface AdminFeedbackListResponse {
   items: FeedbackItem[];
   stats: AdminFeedbackStats;
 }
+
+// ==================== NOTIFICATION CENTER ("HỆ THỐNG THÔNG BÁO") ====================
+
+export type NotificationPriority = 'normal' | 'important' | 'urgent';
+export type NotificationTarget = 'all' | 'lich-su-12' | 'dia-ly-12';
+export type NotificationStatus = 'draft' | 'published';
+
+export const NOTIFICATION_PRIORITIES: readonly NotificationPriority[] = [
+  'normal',
+  'important',
+  'urgent',
+] as const;
+
+export const NOTIFICATION_PRIORITY_LABELS: Record<NotificationPriority, string> = {
+  normal: 'Bình thường',
+  important: 'Quan trọng',
+  urgent: 'Khẩn cấp',
+};
+
+export const NOTIFICATION_TARGETS: readonly NotificationTarget[] = [
+  'all',
+  'lich-su-12',
+  'dia-ly-12',
+] as const;
+
+export const NOTIFICATION_TARGET_LABELS: Record<NotificationTarget, string> = {
+  all: 'Tất cả học sinh',
+  'lich-su-12': 'Học sinh sử dụng môn Lịch sử',
+  'dia-ly-12': 'Học sinh sử dụng môn Địa lý',
+};
+
+export const NOTIFICATION_STATUSES: readonly NotificationStatus[] = [
+  'published',
+  'draft',
+] as const;
+
+export const NOTIFICATION_STATUS_LABELS: Record<NotificationStatus, string> = {
+  published: 'Đã đăng',
+  draft: 'Bản nháp',
+};
+
+export const NOTIFICATION_LIMITS = {
+  titleMin: 3,
+  titleMax: 160,
+  contentMin: 5,
+  contentMax: 5000,
+} as const;
+
+export function buildNotificationPreview(content: string, maxLength = 140): string {
+  const plain = content
+    .replace(/\r\n/g, '\n')
+    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (plain.length <= maxLength) return plain;
+  return `${plain.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+export interface StudentNotificationItem {
+  id: string;
+  title: string;
+  content: string;
+  preview: string;
+  priority: NotificationPriority;
+  target: NotificationTarget;
+  isPinned: boolean;
+  authorName: string;
+  publishedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  isRead: boolean;
+  readAt: string | null;
+}
+
+export interface StudentNotificationsResponse {
+  items: StudentNotificationItem[];
+  unreadCount: number;
+}
+
+export interface AdminNotificationItem {
+  id: string;
+  title: string;
+  content: string;
+  priority: NotificationPriority;
+  target: NotificationTarget;
+  status: NotificationStatus;
+  isPinned: boolean;
+  readCount: number;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+}
+
+export interface AdminNotificationStats {
+  total: number;
+  publishedCount: number;
+  draftCount: number;
+  pinnedCount: number;
+  totalReads: number;
+}
+
+export interface AdminNotificationsListResponse {
+  items: AdminNotificationItem[];
+  stats: AdminNotificationStats;
+}

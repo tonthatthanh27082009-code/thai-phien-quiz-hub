@@ -4,6 +4,9 @@ import type {
   AdminFeedbackStats,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
+  AdminNotificationItem,
+  AdminNotificationsListResponse,
+  AdminNotificationStats,
   AnswerQuestionResponse,
   AttemptSummary,
   FeedbackCategory,
@@ -20,10 +23,15 @@ import type {
   LeaderboardPeriod,
   LessonId,
   LessonQuestionCounts,
+  NotificationPriority,
+  NotificationStatus,
+  NotificationTarget,
   PlayerSession,
   Question,
   QuestionTypeFilter,
   ScoringConfig,
+  StudentNotificationItem,
+  StudentNotificationsResponse,
   SubjectCounts,
   SubjectId,
   SubmittedAttemptResponse,
@@ -240,4 +248,52 @@ export interface QuizStoreLike {
   getFeedbackStats(): MaybePromise<AdminFeedbackStats>;
   updateFeedbackStatus(id: string, status: FeedbackStatus): MaybePromise<FeedbackItem | null>;
   deleteFeedback(id: string): MaybePromise<boolean>;
+
+  // Notifications & Subject Activity
+  recordPlayerSubjectActivity(playerId: string, subject: SubjectId): MaybePromise<void>;
+  getPlayerEligibleNotificationTargets(playerId: string): MaybePromise<NotificationTarget[]>;
+  listStudentNotifications(playerId: string, limit?: number): MaybePromise<StudentNotificationsResponse>;
+  getStudentUnreadNotificationCount(playerId: string): MaybePromise<number>;
+  getStudentNotificationDetail(
+    playerId: string,
+    notificationId: string,
+  ): MaybePromise<StudentNotificationItem | null>;
+  markNotificationRead(
+    playerId: string,
+    notificationId: string,
+  ): MaybePromise<{ ok: true; readAt: string; unreadCount: number } | { ok: false }>;
+  markAllNotificationsRead(
+    playerId: string,
+  ): MaybePromise<{ markedCount: number; unreadCount: number }>;
+
+  listAdminNotifications(filter?: {
+    search?: string;
+    priority?: NotificationPriority | 'all';
+    status?: NotificationStatus | 'all';
+    target?: NotificationTarget | 'all';
+    limit?: number;
+  }): MaybePromise<AdminNotificationsListResponse>;
+  getAdminNotificationById(id: string): MaybePromise<AdminNotificationItem | null>;
+  getAdminNotificationStats(): MaybePromise<AdminNotificationStats>;
+  createNotification(input: {
+    title: string;
+    content: string;
+    priority: NotificationPriority;
+    target: NotificationTarget;
+    status: NotificationStatus;
+    isPinned: boolean;
+  }): MaybePromise<AdminNotificationItem>;
+  updateNotification(
+    id: string,
+    input: {
+      title: string;
+      content: string;
+      priority: NotificationPriority;
+      target: NotificationTarget;
+      status: NotificationStatus;
+      isPinned: boolean;
+    },
+  ): MaybePromise<AdminNotificationItem | null>;
+  setNotificationPinned(id: string, isPinned: boolean): MaybePromise<AdminNotificationItem | null>;
+  deleteNotification(id: string): MaybePromise<boolean>;
 }
