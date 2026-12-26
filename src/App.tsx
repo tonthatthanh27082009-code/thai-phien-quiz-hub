@@ -6,6 +6,7 @@ import { AdminPage } from './pages/AdminPage';
 import { EssaysListPage } from './pages/EssaysListPage';
 import { EssayStepPage } from './pages/EssayStepPage';
 import { FeedbackPage } from './pages/FeedbackPage';
+import { HistoryEssaysPage } from './pages/HistoryEssaysPage';
 import { HomePage } from './pages/HomePage';
 import { KnowledgeHubPage } from './pages/KnowledgeHubPage';
 import { KnowledgeLessonPage } from './pages/KnowledgeLessonPage';
@@ -95,6 +96,14 @@ export function App() {
             element={
               <RequirePlayer>
                 <EssayStepPage />
+              </RequirePlayer>
+            }
+          />
+          <Route
+            path="/history-essays"
+            element={
+              <RequirePlayer>
+                <HistoryEssaysPage />
               </RequirePlayer>
             }
           />

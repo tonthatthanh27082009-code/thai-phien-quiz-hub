@@ -10,6 +10,7 @@ import {
   type AdminChemistryEssay,
   type AdminFeedbackListResponse,
   type AdminFeedbackStats,
+  type AdminHistoryEssay,
   type AdminKnowledgeLesson,
   type AdminLeaderboardPlayerSummary,
   type AdminNotificationItem,
@@ -20,6 +21,7 @@ import {
   type AttemptSummary,
   type ChemistryEssayDetail,
   type ChemistryEssaySummary,
+  type ClientHistoryRecallGroup,
   type DifficultyLevel,
   type EssayStatus,
   type EssayStep,
@@ -29,6 +31,12 @@ import {
   type FeedbackItem,
   type FeedbackStatus,
   type FeedbackSubject,
+  type HistoryEssayMeta,
+  type HistoryRecallGradeResponse,
+  type HistoryRecallGroup,
+  type HistoryRecallGroupGradeResult,
+  type HistoryRecallMistakeSummary,
+  type HistoryRecallMode,
   type KnowledgeChapter,
   type KnowledgeHubResponse,
   type KnowledgeImportance,
@@ -52,6 +60,7 @@ import {
   type ReviewStatus,
   type ScoringConfig,
   type ShortAnswerConfig,
+  type StudentHistoryEssayStudy,
   type StudentNotificationItem,
   type StudentNotificationsResponse,
   type SubjectCounts,
@@ -59,6 +68,15 @@ import {
   type SubmittedAttemptResponse,
 } from '../shared/types.js';
 import { hashSecret } from './auth.js';
+import {
+  applyGradeResultToProgress,
+  buildClientRecallGroups,
+  buildMistakeSummary,
+  emptyHistoryRecallProgress,
+  gradeHistoryRecallGroup,
+  parseStoredHistoryRecallProgress,
+  type StoredHistoryRecallProgress,
+} from './historyRecallScoring.js';
 import {
   toClientEssayStep,
   toClientQuestion,
@@ -432,6 +450,7 @@ export interface PgQuizStoreOptions {
   knowledgeSeedPath?: string;
   chemKnowledgeSeedPath?: string;
   chemEssaysSeedPath?: string;
+  historyRecallSeedPath?: string;
   defaultAccessCode: string;
   defaultAdminPassword: string;
 }
@@ -916,7 +935,7 @@ export class PgQuizStore implements QuizStoreLike {
       this.options.chemEssaysSeedPath ??
       path.resolve(path.dirname(this.options.seedPath), 'seed-chemistry-essays.json');
     const essayCount = await this.pool.query<{ total: string }>(
-      'SELECT COUNT(*) as total FROM chemistry_essays',
+      "SELECT COUNT(*) as total FROM chemistry_essays WHERE subject = 'hoa-hoc-12'",
     );
     if (Number(essayCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(chemEssaysSeedPath)) {
       const essays = JSON.parse(
@@ -926,6 +945,28 @@ export class PgQuizStore implements QuizStoreLike {
         await this.withTransaction(async (client) => {
           for (const essay of essays) {
             await this.upsertAdminEssayWithClient(client, essay);
+          }
+        });
+      }
+    }
+
+    const historyRecallSeedPath =
+      this.options.historyRecallSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-history-recall.json');
+    const historyEssayCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM chemistry_essays WHERE subject = 'lich-su-12'",
+    );
+    if (
+      Number(historyEssayCount.rows[0]?.total ?? 0) === 0 &&
+      fs.existsSync(historyRecallSeedPath)
+    ) {
+      const historyEssays = JSON.parse(
+        fs.readFileSync(historyRecallSeedPath, 'utf8'),
+      ) as AdminHistoryEssay[];
+      if (historyEssays.length > 0) {
+        await this.withTransaction(async (client) => {
+          for (const essay of historyEssays) {
+            await this.upsertAdminHistoryEssayWithClient(client, essay);
           }
         });
       }
@@ -3404,7 +3445,7 @@ export class PgQuizStore implements QuizStoreLike {
     playerId: string | null,
     filter: { subject?: SubjectId; lesson?: LessonId | 'all' } = {},
   ): Promise<ChemistryEssaySummary[]> {
-    const subject = filter.subject ?? 'hoa-hoc-12';
+    const subject: SubjectId = 'hoa-hoc-12';
     const clauses = ["status = 'published'", 'subject = $1'];
     const params: string[] = [subject];
     if (filter.lesson && filter.lesson !== 'all') {
@@ -3420,7 +3461,9 @@ export class PgQuizStore implements QuizStoreLike {
       ),
       playerId
         ? this.pool.query<PlayerEssayProgressRow>(
-            'SELECT * FROM player_essay_progress WHERE player_id = $1',
+            `SELECT p.* FROM player_essay_progress p
+             JOIN chemistry_essays e ON e.id = p.essay_id
+             WHERE p.player_id = $1 AND e.subject = 'hoa-hoc-12'`,
             [playerId],
           )
         : Promise.resolve({ rows: [] as PlayerEssayProgressRow[] }),
@@ -3453,7 +3496,7 @@ export class PgQuizStore implements QuizStoreLike {
     playerId: string | null,
   ): Promise<ChemistryEssayDetail | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3528,7 +3571,7 @@ export class PgQuizStore implements QuizStoreLike {
     | { status: 'not_found' | 'step_not_found' | 'invalid_answer' }
   > {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3604,7 +3647,7 @@ export class PgQuizStore implements QuizStoreLike {
     stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }>;
   } | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3645,7 +3688,10 @@ export class PgQuizStore implements QuizStoreLike {
 
   async resetEssayProgress(essayId: string, playerId: string): Promise<boolean> {
     const res = await this.pool.query(
-      'DELETE FROM player_essay_progress WHERE player_id = $1 AND essay_id = $2',
+      `DELETE FROM player_essay_progress
+       WHERE player_id = $1
+         AND essay_id = $2
+         AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject = 'hoa-hoc-12')`,
       [playerId, essayId],
     );
     return (res.rowCount ?? 0) > 0;
@@ -3659,12 +3705,8 @@ export class PgQuizStore implements QuizStoreLike {
       search?: string;
     } = {},
   ): Promise<AdminChemistryEssay[]> {
-    const clauses: string[] = ['1 = 1'];
+    const clauses: string[] = ["subject = 'hoa-hoc-12'"];
     const params: string[] = [];
-    if (filter.subject && filter.subject !== 'all') {
-      params.push(filter.subject);
-      clauses.push(`subject = $${params.length}`);
-    }
     if (filter.lesson && filter.lesson !== 'all') {
       params.push(filter.lesson);
       clauses.push(`lesson = $${params.length}`);
@@ -3691,7 +3733,7 @@ export class PgQuizStore implements QuizStoreLike {
 
   async getAdminEssayById(id: string): Promise<AdminChemistryEssay | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      'SELECT * FROM chemistry_essays WHERE id = $1',
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12'",
       [id],
     );
     return res.rows[0] ? this.rowToAdminEssay(res.rows[0]) : null;
@@ -3701,16 +3743,18 @@ export class PgQuizStore implements QuizStoreLike {
     client: PoolClient,
     essay: AdminChemistryEssay,
   ): Promise<void> {
+    if (essay.subject !== 'hoa-hoc-12') {
+      throw new Error(`upsertAdminEssay only allows hoa-hoc-12, received ${essay.subject}`);
+    }
     await client.query(
       `INSERT INTO chemistry_essays (
         id, subject, lesson, exam_ref, title, problem_md, media_json, steps_json,
         full_solution_md, difficulty, sort_order, status, created_at, updated_at
       ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8,
-        $9, $10, $11, $12, $13::timestamptz, $14::timestamptz
+        $1, 'hoa-hoc-12', $2, $3, $4, $5, $6, $7,
+        $8, $9, $10, $11, $12::timestamptz, $13::timestamptz
       )
       ON CONFLICT (id) DO UPDATE SET
-        subject = EXCLUDED.subject,
         lesson = EXCLUDED.lesson,
         exam_ref = EXCLUDED.exam_ref,
         title = EXCLUDED.title,
@@ -3721,10 +3765,10 @@ export class PgQuizStore implements QuizStoreLike {
         difficulty = EXCLUDED.difficulty,
         sort_order = EXCLUDED.sort_order,
         status = EXCLUDED.status,
-        updated_at = EXCLUDED.updated_at`,
+        updated_at = EXCLUDED.updated_at
+      WHERE chemistry_essays.subject = 'hoa-hoc-12'`,
       [
         essay.id,
-        essay.subject,
         essay.lesson,
         essay.examRef,
         essay.title,
@@ -3745,11 +3789,292 @@ export class PgQuizStore implements QuizStoreLike {
     await this.withTransaction(async (client) => {
       await this.upsertAdminEssayWithClient(client, essay);
     });
-    return (await this.getAdminEssayById(essay.id))!;
+    const saved = await this.getAdminEssayById(essay.id);
+    if (!saved) {
+      throw new Error(`ID "${essay.id}" belongs to another subject and cannot be overwritten.`);
+    }
+    return saved;
   }
 
   async deleteAdminEssay(id: string): Promise<boolean> {
-    const res = await this.pool.query('DELETE FROM chemistry_essays WHERE id = $1', [id]);
+    const res = await this.pool.query(
+      "DELETE FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12'",
+      [id],
+    );
     return (res.rowCount ?? 0) > 0;
+  }
+
+  // ==================== HISTORY 12 ESSAYS (Q3 & Q4) + RECALL ====================
+  private rowToAdminHistoryEssay(row: ChemistryEssayRow): AdminHistoryEssay {
+    const meta = JSON.parse(row.media_json || '{}') as Partial<HistoryEssayMeta>;
+    const groups = JSON.parse(row.steps_json || '[]') as HistoryRecallGroup[];
+    const questionNumber: 3 | 4 = meta.questionNumber === 4 ? 4 : 3;
+    return {
+      id: row.id,
+      subject: 'lich-su-12',
+      lesson: row.lesson as LessonId,
+      questionNumber,
+      examRef: row.exam_ref,
+      title: row.title,
+      detailedMd: row.problem_md,
+      conciseMd: row.full_solution_md,
+      comparisonRows: Array.isArray(meta.comparisonRows) ? meta.comparisonRows : [],
+      recallGroups: groups,
+      recallEnabled: meta.recallEnabled !== false,
+      sourceUrl: meta.sourceUrl ?? '',
+      sourceSection: meta.sourceSection ?? 'PHẦN NỘI DUNG TỪ CÔ',
+      reviewedAt: meta.reviewedAt ?? null,
+      sortOrder: Number(row.sort_order),
+      status: row.status as EssayStatus,
+      createdAt: toIsoStringSafe(row.created_at),
+      updatedAt: toIsoStringSafe(row.updated_at),
+    };
+  }
+
+  private async getHistoryProgressMap(
+    playerId: string,
+  ): Promise<Map<string, StoredHistoryRecallProgress>> {
+    const res = await this.pool.query<PlayerEssayProgressRow>(
+      `SELECT p.* FROM player_essay_progress p
+       JOIN chemistry_essays e ON e.id = p.essay_id
+       WHERE p.player_id = $1 AND e.subject = 'lich-su-12'`,
+      [playerId],
+    );
+    const map = new Map<string, StoredHistoryRecallProgress>();
+    for (const r of res.rows) {
+      map.set(r.essay_id, parseStoredHistoryRecallProgress(r.step_answers_json));
+    }
+    return map;
+  }
+
+  private async listPublishedHistoryEssaysInternal(): Promise<AdminHistoryEssay[]> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      `SELECT * FROM chemistry_essays
+       WHERE subject = 'lich-su-12' AND status = 'published'
+       ORDER BY sort_order ASC, id ASC`,
+    );
+    return res.rows.map((r) => this.rowToAdminHistoryEssay(r));
+  }
+
+  async getStudentHistoryEssayStudy(playerId: string): Promise<{
+    essays: StudentHistoryEssayStudy[];
+    mistakeSummary: HistoryRecallMistakeSummary;
+  }> {
+    const [published, progressMap] = await Promise.all([
+      this.listPublishedHistoryEssaysInternal(),
+      this.getHistoryProgressMap(playerId),
+    ]);
+    return {
+      essays: published.map((e) => ({
+        id: e.id,
+        questionNumber: e.questionNumber,
+        lesson: e.lesson,
+        examRef: e.examRef,
+        title: e.title,
+        detailedMd: e.detailedMd,
+        conciseMd: e.conciseMd,
+        comparisonRows: e.comparisonRows,
+        recallEnabled: e.recallEnabled,
+        recallGroupCount: e.recallGroups.length,
+        sortOrder: e.sortOrder,
+      })),
+      mistakeSummary: buildMistakeSummary(published, progressMap),
+    };
+  }
+
+  async getStudentHistoryRecallPractice(
+    playerId: string,
+    mode: HistoryRecallMode,
+    questionNumber?: 3 | 4,
+  ): Promise<{
+    mode: HistoryRecallMode;
+    groups: ClientHistoryRecallGroup[];
+    mistakeSummary: HistoryRecallMistakeSummary;
+  }> {
+    const [published, progressMap] = await Promise.all([
+      this.listPublishedHistoryEssaysInternal(),
+      this.getHistoryProgressMap(playerId),
+    ]);
+    return {
+      mode,
+      groups: buildClientRecallGroups(published, progressMap, mode, questionNumber),
+      mistakeSummary: buildMistakeSummary(published, progressMap),
+    };
+  }
+
+  async gradeStudentHistoryRecall(
+    playerId: string,
+    mode: HistoryRecallMode,
+    submissions: Array<{ essayId: string; groupId: string; selectedIds: string[] }>,
+  ): Promise<
+    | { status: 'ok'; data: HistoryRecallGradeResponse }
+    | { status: 'not_found' | 'disabled' | 'invalid_group' | 'invalid_option' }
+  > {
+    const [published, progressMap] = await Promise.all([
+      this.listPublishedHistoryEssaysInternal(),
+      this.getHistoryProgressMap(playerId),
+    ]);
+    if (published.length === 0) return { status: 'not_found' };
+
+    const essayMap = new Map(published.map((e) => [e.id, e]));
+    const nowIso = new Date().toISOString();
+    const useRephrased = mode === 'mistake_review';
+    const results: HistoryRecallGroupGradeResult[] = [];
+    const touchedEssayIds = new Set<string>();
+
+    for (const sub of submissions) {
+      const essay = essayMap.get(sub.essayId);
+      if (!essay) return { status: 'not_found' };
+      if (!essay.recallEnabled) return { status: 'disabled' };
+      const group = essay.recallGroups.find((g) => g.id === sub.groupId);
+      if (!group) return { status: 'invalid_group' };
+      const validOptionIds = new Set(group.options.map((o) => o.id));
+      if (sub.selectedIds.some((id) => !validOptionIds.has(id))) {
+        return { status: 'invalid_option' };
+      }
+
+      const graded = gradeHistoryRecallGroup(essay, group, sub.selectedIds, useRephrased);
+      results.push(graded);
+
+      const curProg = progressMap.get(essay.id) ?? emptyHistoryRecallProgress();
+      const nextProg = applyGradeResultToProgress(curProg, essay, group, graded, nowIso);
+      progressMap.set(essay.id, nextProg);
+      touchedEssayIds.add(essay.id);
+    }
+
+    await this.withTransaction(async (client) => {
+      for (const essayId of touchedEssayIds) {
+        const essay = essayMap.get(essayId)!;
+        const prog = progressMap.get(essayId)!;
+        const completedSteps = prog.masteredGroupIds.length;
+        const totalSteps = essay.recallGroups.length;
+        const isCompleted = completedSteps >= totalSteps && totalSteps > 0 ? 1 : 0;
+        await client.query(
+          `INSERT INTO player_essay_progress (
+            player_id, essay_id, step_answers_json, step_results_json,
+            completed_steps, total_steps, is_completed, revealed_solution, updated_at
+          ) VALUES ($1, $2, $3, '{}', $4, $5, $6, 0, NOW())
+          ON CONFLICT (player_id, essay_id) DO UPDATE SET
+            step_answers_json = EXCLUDED.step_answers_json,
+            completed_steps = EXCLUDED.completed_steps,
+            total_steps = EXCLUDED.total_steps,
+            is_completed = EXCLUDED.is_completed,
+            updated_at = NOW()`,
+          [playerId, essayId, JSON.stringify(prog), completedSteps, totalSteps, isCompleted],
+        );
+      }
+    });
+
+    const totalScore = Math.round(results.reduce((s, r) => s + r.score, 0) * 100) / 100;
+    const maxTotalScore = results.reduce((s, r) => s + r.maxScore, 0);
+    const accuracyPercent =
+      maxTotalScore > 0 ? Math.round((totalScore / maxTotalScore) * 1000) / 10 : 0;
+    const perfectGroupCount = results.filter((r) => r.isPerfect).length;
+
+    return {
+      status: 'ok',
+      data: {
+        mode,
+        totalScore,
+        maxTotalScore,
+        accuracyPercent,
+        perfectGroupCount,
+        totalGroupCount: results.length,
+        results,
+        mistakeSummary: buildMistakeSummary(published, progressMap),
+        gradedAt: nowIso,
+      },
+    };
+  }
+
+  async resetStudentHistoryRecallProgress(playerId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `DELETE FROM player_essay_progress
+       WHERE player_id = $1
+         AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject = 'lich-su-12')`,
+      [playerId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listAdminHistoryEssays(): Promise<AdminHistoryEssay[]> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      `SELECT * FROM chemistry_essays
+       WHERE subject = 'lich-su-12'
+       ORDER BY sort_order ASC, id ASC`,
+    );
+    return res.rows.map((r) => this.rowToAdminHistoryEssay(r));
+  }
+
+  async getAdminHistoryEssay(id: string): Promise<AdminHistoryEssay | null> {
+    const res = await this.pool.query<ChemistryEssayRow>(
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'lich-su-12'",
+      [id],
+    );
+    return res.rows[0] ? this.rowToAdminHistoryEssay(res.rows[0]) : null;
+  }
+
+  private async upsertAdminHistoryEssayWithClient(
+    client: PoolClient,
+    essay: AdminHistoryEssay,
+  ): Promise<void> {
+    if (essay.subject !== 'lich-su-12') {
+      throw new Error(`upsertAdminHistoryEssay only allows lich-su-12, received ${essay.subject}`);
+    }
+    const meta: HistoryEssayMeta = {
+      kind: 'history_recall_v1',
+      questionNumber: essay.questionNumber,
+      sourceUrl: essay.sourceUrl,
+      sourceSection: essay.sourceSection,
+      recallEnabled: essay.recallEnabled,
+      reviewedAt: essay.reviewedAt,
+      comparisonRows: essay.comparisonRows,
+    };
+    await client.query(
+      `INSERT INTO chemistry_essays (
+        id, subject, lesson, exam_ref, title, problem_md, media_json, steps_json,
+        full_solution_md, difficulty, sort_order, status, created_at, updated_at
+      ) VALUES (
+        $1, 'lich-su-12', $2, $3, $4, $5, $6, $7,
+        $8, 'thong_hieu', $9, $10, $11::timestamptz, $12::timestamptz
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        lesson = EXCLUDED.lesson,
+        exam_ref = EXCLUDED.exam_ref,
+        title = EXCLUDED.title,
+        problem_md = EXCLUDED.problem_md,
+        media_json = EXCLUDED.media_json,
+        steps_json = EXCLUDED.steps_json,
+        full_solution_md = EXCLUDED.full_solution_md,
+        sort_order = EXCLUDED.sort_order,
+        status = EXCLUDED.status,
+        updated_at = EXCLUDED.updated_at
+      WHERE chemistry_essays.subject = 'lich-su-12'`,
+      [
+        essay.id,
+        essay.lesson,
+        essay.examRef,
+        essay.title,
+        essay.detailedMd,
+        JSON.stringify(meta),
+        JSON.stringify(essay.recallGroups),
+        essay.conciseMd,
+        essay.sortOrder,
+        essay.status,
+        essay.createdAt,
+        essay.updatedAt,
+      ],
+    );
+  }
+
+  async upsertAdminHistoryEssay(essay: AdminHistoryEssay): Promise<AdminHistoryEssay> {
+    await this.withTransaction(async (client) => {
+      await this.upsertAdminHistoryEssayWithClient(client, essay);
+    });
+    const saved = await this.getAdminHistoryEssay(essay.id);
+    if (!saved) {
+      throw new Error(`ID "${essay.id}" belongs to another subject and cannot be overwritten.`);
+    }
+    return saved;
   }
 }

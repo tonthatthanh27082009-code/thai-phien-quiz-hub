@@ -755,3 +755,144 @@ export const essayCheckStepBodySchema = z.object({
   stepId: z.string().trim().min(1).max(40),
   answer: z.unknown(),
 });
+
+// ==================== HISTORY 12 ESSAYS (Q3 & Q4) + RECALL ====================
+
+const historyDistractorTypeSchema = z.enum([
+  'wrong_event',
+  'wrong_time',
+  'wrong_actor',
+  'cause_effect_swap',
+  'detail_altered',
+  'cross_question',
+  'off_focus',
+]);
+
+export const historyComparisonRowSchema = z.object({
+  code: z.string().trim().min(2).max(40),
+  section: z.string().trim().min(2).max(120),
+  sourcePoint: z.string().trim().min(5).max(1200),
+  detailedSummary: z.string().trim().min(5).max(1200),
+  conciseSummary: z.string().trim().min(5).max(1200),
+});
+
+export const historyRecallOptionSchema = z.object({
+  id: z.string().trim().min(2).max(60),
+  text: z.string().trim().min(5, 'Nội dung ý quá ngắn.').max(1000),
+  rephrasedText: z
+    .string()
+    .trim()
+    .min(5, 'Vui lòng nhập cách diễn đạt lại cho chế độ Ôn tập ý sai.')
+    .max(1000),
+  isCorrect: z.boolean(),
+  sourcePointCode: z
+    .string()
+    .trim()
+    .max(40)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null)),
+  distractorType: historyDistractorTypeSchema.nullable().optional(),
+  explanation: z.string().trim().min(5, 'Mỗi lựa chọn cần có giải thích rõ ràng.').max(1200),
+});
+
+export const historyRecallGroupSchema = z
+  .object({
+    id: z.string().trim().min(2).max(60),
+    title: z.string().trim().min(3).max(240),
+    sectionLabel: z.string().trim().min(2).max(120),
+    prompt: z.string().trim().min(5).max(600),
+    rephrasedPrompt: z.string().trim().min(5).max(600),
+    referenceAnswerMd: z.string().trim().min(10).max(4000),
+    options: z.array(historyRecallOptionSchema).min(3).max(16),
+  })
+  .superRefine((group, ctx) => {
+    const correctCount = group.options.filter((o) => o.isCorrect).length;
+    const wrongCount = group.options.length - correctCount;
+    if (correctCount < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Nhóm "${group.title}" cần ít nhất 1 ý đúng.`,
+      });
+    }
+    if (wrongCount < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Nhóm "${group.title}" cần ít nhất 1 ý gây nhiễu.`,
+      });
+    }
+    const seen = new Set<string>();
+    for (const opt of group.options) {
+      if (seen.has(opt.id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Trùng mã lựa chọn "${opt.id}" trong nhóm "${group.title}".`,
+        });
+      }
+      seen.add(opt.id);
+    }
+  });
+
+export const adminHistoryEssayUpdateSchema = z
+  .object({
+    title: z.string().trim().min(5).max(300),
+    detailedMd: z.string().trim().min(30).max(15000),
+    conciseMd: z.string().trim().min(20).max(10000),
+    comparisonRows: z.array(historyComparisonRowSchema).min(1).max(30),
+    recallGroups: z.array(historyRecallGroupSchema).min(1).max(10),
+    recallEnabled: z.boolean(),
+    status: z.enum(['draft', 'published'] as [EssayStatus, ...EssayStatus[]]),
+  })
+  .superRefine((essay, ctx) => {
+    const validCodes = new Set(essay.comparisonRows.map((r) => r.code));
+    for (const group of essay.recallGroups) {
+      for (const opt of group.options) {
+        if (opt.isCorrect && opt.sourcePointCode && !validCodes.has(opt.sourcePointCode)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Mã luận điểm gốc "${opt.sourcePointCode}" của ý "${opt.id}" không có trong bảng đối chiếu.`,
+          });
+        }
+        if (!opt.isCorrect && opt.sourcePointCode) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `Ý gây nhiễu "${opt.id}" không được gắn mã luận điểm gốc.`,
+          });
+        }
+      }
+    }
+  });
+
+export const adminHistoryEssayToggleSchema = z.object({
+  status: z.enum(['draft', 'published'] as [EssayStatus, ...EssayStatus[]]).optional(),
+  recallEnabled: z.boolean().optional(),
+});
+
+export const historyRecallGradeBodySchema = z
+  .object({
+    mode: z.enum(['single_question', 'mixed_exam', 'mistake_review']),
+    submissions: z
+      .array(
+        z.object({
+          essayId: z.string().trim().min(2).max(60),
+          groupId: z.string().trim().min(2).max(60),
+          selectedIds: z.array(z.string().trim().min(1).max(60)).max(20),
+        }),
+      )
+      .min(1)
+      .max(20),
+  })
+  .superRefine((val, ctx) => {
+    const seen = new Set<string>();
+    for (const sub of val.submissions) {
+      const key = `${sub.essayId}::${sub.groupId}`;
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Không được nộp trùng lặp cùng một nhóm ý trong một lượt.',
+        });
+        return;
+      }
+      seen.add(key);
+    }
+  });

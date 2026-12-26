@@ -3,6 +3,7 @@ import type {
   AdminChemistryEssay,
   AdminFeedbackListResponse,
   AdminFeedbackStats,
+  AdminHistoryEssay,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
   AdminNotificationItem,
@@ -13,6 +14,7 @@ import type {
   AttemptSummary,
   ChemistryEssayDetail,
   ChemistryEssaySummary,
+  ClientHistoryRecallGroup,
   DifficultyLevel,
   EssayStatus,
   EssayStepAnswer,
@@ -22,6 +24,9 @@ import type {
   FeedbackStatus,
   FeedbackSubject,
   FeedbackSubmitResponse,
+  HistoryRecallGradeResponse,
+  HistoryRecallMistakeSummary,
+  HistoryRecallMode,
   ImportPreviewRow,
   KnowledgeChapter,
   KnowledgeHubResponse,
@@ -43,6 +48,7 @@ import type {
   QuestionTypeFilter,
   ReviewStatus,
   ScoringConfig,
+  StudentHistoryEssayStudy,
   StudentNotificationItem,
   StudentNotificationsResponse,
   SubjectCounts,
@@ -693,4 +699,78 @@ export const api = {
     requestJson<{ ok: true }>(`/api/admin/essays/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  // Student History 12 Essays (Q3 & Q4) + Recall Practice
+  getHistoryEssayStudy: () =>
+    requestJson<{
+      essays: StudentHistoryEssayStudy[];
+      mistakeSummary: HistoryRecallMistakeSummary;
+    }>('/api/history-recall/study'),
+
+  getHistoryRecallPractice: (mode: HistoryRecallMode, questionNumber?: 3 | 4) => {
+    const qs = new URLSearchParams({ mode });
+    if (questionNumber) qs.set('questionNumber', String(questionNumber));
+    return requestJson<{
+      mode: HistoryRecallMode;
+      groups: ClientHistoryRecallGroup[];
+      mistakeSummary: HistoryRecallMistakeSummary;
+    }>(`/api/history-recall/practice?${qs.toString()}`);
+  },
+
+  gradeHistoryRecall: (
+    mode: HistoryRecallMode,
+    submissions: Array<{ essayId: string; groupId: string; selectedIds: string[] }>,
+  ) =>
+    requestJson<HistoryRecallGradeResponse>('/api/history-recall/grade', {
+      method: 'POST',
+      body: JSON.stringify({ mode, submissions }),
+    }),
+
+  resetHistoryRecallMistakes: () =>
+    requestJson<{ ok: true; mistakeSummary: HistoryRecallMistakeSummary }>(
+      '/api/history-recall/mistakes/reset',
+      { method: 'POST' },
+    ),
+
+  // Admin History 12 Essays (Q3 & Q4) + Recall Management
+  getAdminHistoryRecall: () =>
+    requestJson<{
+      essays: AdminHistoryEssay[];
+      stats: {
+        total: number;
+        published: number;
+        draft: number;
+        recallActive: number;
+        recallConfigured: number;
+      };
+    }>('/api/admin/history-recall'),
+
+  updateAdminHistoryRecall: (
+    id: string,
+    payload: {
+      title: string;
+      detailedMd: string;
+      conciseMd: string;
+      comparisonRows: AdminHistoryEssay['comparisonRows'];
+      recallGroups: AdminHistoryEssay['recallGroups'];
+      recallEnabled: boolean;
+      status: EssayStatus;
+    },
+  ) =>
+    requestJson<{ essay: AdminHistoryEssay }>(`/api/admin/history-recall/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  toggleAdminHistoryRecall: (
+    id: string,
+    payload: { status?: EssayStatus; recallEnabled?: boolean },
+  ) =>
+    requestJson<{ essay: AdminHistoryEssay }>(
+      `/api/admin/history-recall/${encodeURIComponent(id)}/toggle`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    ),
 };

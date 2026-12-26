@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Bell,
   BookOpen,
+  Brain,
   CheckCircle2,
   ClipboardList,
   Download,
@@ -48,6 +49,7 @@ import {
 } from '@shared/types';
 import { AdminEssaysSection } from '../components/AdminEssaysSection';
 import { AdminFeedbackSection } from '../components/AdminFeedbackSection';
+import { AdminHistoryRecallSection } from '../components/AdminHistoryRecallSection';
 import { AdminKnowledgeSection } from '../components/AdminKnowledgeSection';
 import { AdminNotificationsSection } from '../components/AdminNotificationsSection';
 import { ChemText, formatCalculationDisplay } from '../components/ChemTextRenderer';
@@ -72,7 +74,14 @@ export function AdminPage() {
   const [loggingIn, setLoggingIn] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
-    'bank' | 'essays' | 'knowledge' | 'leaderboard' | 'feedback' | 'notifications' | 'settings'
+    | 'bank'
+    | 'history-recall'
+    | 'essays'
+    | 'knowledge'
+    | 'leaderboard'
+    | 'feedback'
+    | 'notifications'
+    | 'settings'
   >('bank');
   const [newFeedbackCount, setNewFeedbackCount] = useState(0);
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -503,6 +512,22 @@ export function AdminPage() {
               onClick={() => {
                 setNotice(null);
                 setErrorMsg(null);
+                setActiveTab('history-recall');
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
+                activeTab === 'history-recall'
+                  ? 'bg-accent text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Brain className="h-4 w-4" />
+              Tự luận Sử 12
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNotice(null);
+                setErrorMsg(null);
                 setActiveTab('essays');
               }}
               className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 ${
@@ -626,6 +651,14 @@ export function AdminPage() {
           >
             {errorMsg}
           </div>
+        )}
+
+        {activeTab === 'history-recall' && (
+          <AdminHistoryRecallSection
+            onNotice={setNotice}
+            onError={setErrorMsg}
+            onUnauthorized={handleAdminUnauthorized}
+          />
         )}
 
         {activeTab === 'essays' && (

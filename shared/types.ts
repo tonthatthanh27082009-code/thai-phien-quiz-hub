@@ -1246,3 +1246,192 @@ export interface AdminChemistryEssay {
   createdAt: string;
   updatedAt: string;
 }
+
+// ==================== HISTORY 12 ESSAYS (Q3 & Q4) + RECALL SYSTEM ====================
+
+export type HistoryDistractorType =
+  | 'wrong_event'
+  | 'wrong_time'
+  | 'wrong_actor'
+  | 'cause_effect_swap'
+  | 'detail_altered'
+  | 'cross_question'
+  | 'off_focus';
+
+export const HISTORY_DISTRACTOR_LABELS: Record<HistoryDistractorType, string> = {
+  wrong_event: 'Nhầm sự kiện lịch sử khác',
+  wrong_time: 'Sai mốc thời gian / số năm',
+  wrong_actor: 'Sai nhân vật / chủ thể',
+  cause_effect_swap: 'Đảo ngược nguyên nhân – kết quả',
+  detail_altered: 'Thay đổi chi tiết quan trọng',
+  cross_question: 'Nhầm nội dung Câu 3 ↔ Câu 4',
+  off_focus: 'Không đúng trọng tâm câu hỏi',
+};
+
+export interface HistoryEssayComparisonRow {
+  code: string;
+  section: string;
+  sourcePoint: string;
+  detailedSummary: string;
+  conciseSummary: string;
+}
+
+export interface HistoryRecallOption {
+  id: string;
+  text: string;
+  rephrasedText: string;
+  isCorrect: boolean;
+  sourcePointCode?: string | null;
+  distractorType?: HistoryDistractorType | null;
+  explanation: string;
+}
+
+export interface HistoryRecallGroup {
+  id: string;
+  title: string;
+  sectionLabel: string;
+  prompt: string;
+  rephrasedPrompt: string;
+  referenceAnswerMd: string;
+  options: HistoryRecallOption[];
+}
+
+export interface HistoryEssayMeta {
+  kind: 'history_recall_v1';
+  questionNumber: 3 | 4;
+  sourceUrl: string;
+  sourceSection: string;
+  recallEnabled: boolean;
+  reviewedAt: string | null;
+  comparisonRows: HistoryEssayComparisonRow[];
+}
+
+export interface AdminHistoryEssay {
+  id: string;
+  subject: 'lich-su-12';
+  lesson: LessonId;
+  questionNumber: 3 | 4;
+  examRef: string;
+  title: string;
+  detailedMd: string;
+  conciseMd: string;
+  comparisonRows: HistoryEssayComparisonRow[];
+  recallGroups: HistoryRecallGroup[];
+  recallEnabled: boolean;
+  sourceUrl: string;
+  sourceSection: string;
+  reviewedAt: string | null;
+  sortOrder: number;
+  status: EssayStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StudentHistoryEssayStudy {
+  id: string;
+  questionNumber: 3 | 4;
+  lesson: LessonId;
+  examRef: string;
+  title: string;
+  detailedMd: string;
+  conciseMd: string;
+  comparisonRows: HistoryEssayComparisonRow[];
+  recallEnabled: boolean;
+  recallGroupCount: number;
+  sortOrder: number;
+}
+
+export interface ClientHistoryRecallOption {
+  id: string;
+  text: string;
+}
+
+export interface ClientHistoryRecallGroup {
+  essayId: string;
+  questionNumber: 3 | 4;
+  essayTitle: string;
+  groupId: string;
+  title: string;
+  sectionLabel: string;
+  prompt: string;
+  isRephrased: boolean;
+  options: ClientHistoryRecallOption[];
+  weakOptionCount?: number;
+}
+
+export type HistoryRecallMode = 'single_question' | 'mixed_exam' | 'mistake_review';
+
+export interface HistoryRecallOptionFeedback {
+  id: string;
+  text: string;
+  isCorrect: boolean;
+  selected: boolean;
+  status: 'correct_picked' | 'missed_correct' | 'wrong_picked' | 'correct_ignored';
+  sourcePointCode?: string | null;
+  distractorType?: HistoryDistractorType | null;
+  explanation: string;
+}
+
+export interface HistoryRecallGroupGradeResult {
+  essayId: string;
+  questionNumber: 3 | 4;
+  groupId: string;
+  title: string;
+  sectionLabel: string;
+  prompt: string;
+  score: number;
+  maxScore: number;
+  correctTotal: number;
+  correctPicked: number;
+  missedCount: number;
+  wrongPicked: number;
+  isPerfect: boolean;
+  referenceAnswerMd: string;
+  optionFeedback: HistoryRecallOptionFeedback[];
+}
+
+export interface HistoryRecallGradeResponse {
+  mode: HistoryRecallMode;
+  totalScore: number;
+  maxTotalScore: number;
+  accuracyPercent: number;
+  perfectGroupCount: number;
+  totalGroupCount: number;
+  results: HistoryRecallGroupGradeResult[];
+  mistakeSummary: HistoryRecallMistakeSummary;
+  gradedAt: string;
+}
+
+export interface HistoryOptionMistakeRecord {
+  essayId: string;
+  questionNumber: 3 | 4;
+  groupId: string;
+  groupTitle: string;
+  optionId: string;
+  isCorrectOption: boolean;
+  missedCount: number;
+  wrongPickedCount: number;
+  needsReview: boolean;
+  lastMistakeAt: string | null;
+  lastMasteredAt: string | null;
+}
+
+export interface HistoryRecallMistakeSummary {
+  totalTrackedMistakes: number;
+  activeReviewCount: number;
+  missedCorrectActiveCount: number;
+  wrongDistractorActiveCount: number;
+  masteredMistakeCount: number;
+  completedGroupCount: number;
+  totalGroupCount: number;
+  weakItems: Array<{
+    essayId: string;
+    questionNumber: 3 | 4;
+    groupId: string;
+    groupTitle: string;
+    optionId: string;
+    kind: 'missed_correct' | 'wrong_distractor';
+    labelPreview: string;
+    mistakeCount: number;
+  }>;
+}

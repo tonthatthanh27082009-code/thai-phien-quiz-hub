@@ -1,10 +1,6 @@
 import { Router, type Request } from 'express';
 import { readPlayerIdFromRequest } from '../auth.js';
-import {
-  normalizeSubjectId,
-  type LessonId,
-  type PlayerSession,
-} from '../../shared/types.js';
+import { type LessonId, type PlayerSession } from '../../shared/types.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 import { essayCheckStepBodySchema, isValidLessonForSubject } from '../validation.js';
 
@@ -23,7 +19,7 @@ export function createEssaysRouter(store: QuizStoreLike, sessionSecret: string):
       res.status(401).json({ error: 'Vui lòng nhập mã truy cập và tên hiển thị để ôn tập tự luận.' });
       return;
     }
-    const subject = normalizeSubjectId(String(req.query.subject ?? 'hoa-hoc-12'));
+    const subject = 'hoa-hoc-12' as const;
     const rawLesson = String(req.query.lesson ?? 'all');
     const lesson: LessonId | 'all' =
       rawLesson !== 'all' && isValidLessonForSubject(subject, rawLesson) ? rawLesson : 'all';

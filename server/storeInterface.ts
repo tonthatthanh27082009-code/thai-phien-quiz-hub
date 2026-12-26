@@ -3,6 +3,7 @@ import type {
   AdminChemistryEssay,
   AdminFeedbackListResponse,
   AdminFeedbackStats,
+  AdminHistoryEssay,
   AdminKnowledgeLesson,
   AdminLeaderboardPlayerSummary,
   AdminNotificationItem,
@@ -12,12 +13,16 @@ import type {
   AttemptSummary,
   ChemistryEssayDetail,
   ChemistryEssaySummary,
+  ClientHistoryRecallGroup,
   EssayStatus,
   EssayStepCheckResult,
   FeedbackCategory,
   FeedbackItem,
   FeedbackStatus,
   FeedbackSubject,
+  HistoryRecallGradeResponse,
+  HistoryRecallMistakeSummary,
+  HistoryRecallMode,
   KnowledgeChapter,
   KnowledgeHubResponse,
   KnowledgeImportance,
@@ -35,6 +40,7 @@ import type {
   Question,
   QuestionTypeFilter,
   ScoringConfig,
+  StudentHistoryEssayStudy,
   StudentNotificationItem,
   StudentNotificationsResponse,
   SubjectCounts,
@@ -344,4 +350,31 @@ export interface QuizStoreLike {
   getAdminEssayById(id: string): MaybePromise<AdminChemistryEssay | null>;
   upsertAdminEssay(essay: AdminChemistryEssay): MaybePromise<AdminChemistryEssay>;
   deleteAdminEssay(id: string): MaybePromise<boolean>;
+
+  // History 12 Essays (Q3 & Q4) + Recall Practice
+  getStudentHistoryEssayStudy(playerId: string): MaybePromise<{
+    essays: StudentHistoryEssayStudy[];
+    mistakeSummary: HistoryRecallMistakeSummary;
+  }>;
+  getStudentHistoryRecallPractice(
+    playerId: string,
+    mode: HistoryRecallMode,
+    questionNumber?: 3 | 4,
+  ): MaybePromise<{
+    mode: HistoryRecallMode;
+    groups: ClientHistoryRecallGroup[];
+    mistakeSummary: HistoryRecallMistakeSummary;
+  }>;
+  gradeStudentHistoryRecall(
+    playerId: string,
+    mode: HistoryRecallMode,
+    submissions: Array<{ essayId: string; groupId: string; selectedIds: string[] }>,
+  ): MaybePromise<
+    | { status: 'ok'; data: HistoryRecallGradeResponse }
+    | { status: 'not_found' | 'disabled' | 'invalid_group' | 'invalid_option' }
+  >;
+  resetStudentHistoryRecallProgress(playerId: string): MaybePromise<boolean>;
+  listAdminHistoryEssays(): MaybePromise<AdminHistoryEssay[]>;
+  getAdminHistoryEssay(id: string): MaybePromise<AdminHistoryEssay | null>;
+  upsertAdminHistoryEssay(essay: AdminHistoryEssay): MaybePromise<AdminHistoryEssay>;
 }

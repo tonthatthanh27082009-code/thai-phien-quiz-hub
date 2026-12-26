@@ -10,6 +10,7 @@ import { createAdminRouter } from './routes/admin.js';
 import { createAttemptsRouter } from './routes/attempts.js';
 import { createEssaysRouter } from './routes/essays.js';
 import { createFeedbackRouter } from './routes/feedback.js';
+import { createHistoryRecallRouter } from './routes/historyRecall.js';
 import { createKnowledgeRouter } from './routes/knowledge.js';
 import { createLeaderboardRouter } from './routes/leaderboard.js';
 import { createNotificationsRouter } from './routes/notifications.js';
@@ -26,6 +27,7 @@ export interface AppConfig {
   knowledgeSeedPath?: string;
   chemKnowledgeSeedPath?: string;
   chemEssaysSeedPath?: string;
+  historyRecallSeedPath?: string;
   clientDistDir?: string;
   sessionSecret?: string;
   defaultAccessCode?: string;
@@ -60,6 +62,10 @@ export function createApp(config: AppConfig = {}): {
     rootDir,
     config.chemEssaysSeedPath ?? 'data/seed-chemistry-essays.json',
   );
+  const historyRecallSeedPath = path.resolve(
+    rootDir,
+    config.historyRecallSeedPath ?? 'data/seed-history-recall.json',
+  );
   const clientDistDir = path.resolve(rootDir, config.clientDistDir ?? 'dist/client');
 
   const defaultAccessCode = config.defaultAccessCode ?? process.env.ACCESS_CODE ?? 'k61tphien';
@@ -83,6 +89,7 @@ export function createApp(config: AppConfig = {}): {
       knowledgeSeedPath,
       chemKnowledgeSeedPath,
       chemEssaysSeedPath,
+      historyRecallSeedPath,
       defaultAccessCode,
       defaultAdminPassword,
     });
@@ -96,6 +103,7 @@ export function createApp(config: AppConfig = {}): {
       knowledgeSeedPath,
       chemKnowledgeSeedPath,
       chemEssaysSeedPath,
+      historyRecallSeedPath,
       defaultAccessCode,
       defaultAdminPassword,
     });
@@ -148,6 +156,7 @@ export function createApp(config: AppConfig = {}): {
   app.use('/api/session', createSessionRouter(store, sessionSecret));
   app.use('/api/attempts', createAttemptsRouter(store, sessionSecret));
   app.use('/api/essays', createEssaysRouter(store, sessionSecret));
+  app.use('/api/history-recall', createHistoryRecallRouter(store, sessionSecret));
   app.use('/api/knowledge', createKnowledgeRouter(store, sessionSecret));
   app.use('/api/leaderboard', createLeaderboardRouter(store, sessionSecret));
   app.use('/api/feedback', createFeedbackRouter(store, sessionSecret));

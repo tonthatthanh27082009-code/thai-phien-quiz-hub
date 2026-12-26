@@ -217,6 +217,29 @@ export function QuestionCountModal({
           </div>
         )}
 
+        {subject === 'lich-su-12' && essayCount > 0 && (
+          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-emerald-950 sm:text-sm">
+                <p className="font-bold">
+                  Tự luận Lịch sử 12 – Câu 3 &amp; Câu 4 ({essayCount} câu)
+                </p>
+                <p className="mt-0.5 text-xs text-emerald-800">
+                  Bản chi tiết, bản rút gọn có bảng đối chiếu và chế độ Luyện nhớ tự luận chọn ý.
+                </p>
+              </div>
+              <Link
+                to="/history-essays"
+                onClick={onClose}
+                className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                Mở Tự luận &amp; Luyện nhớ
+              </Link>
+            </div>
+          </div>
+        )}
+
         {subject === 'hoa-hoc-12' && essayCount > 0 && (
           <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

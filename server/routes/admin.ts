@@ -34,6 +34,8 @@ import {
   type ReviewStatus,
 } from '../../shared/types.js';
 import {
+  adminHistoryEssayToggleSchema,
+  adminHistoryEssayUpdateSchema,
   adminLoginSchema,
   adminSettingsUpdateSchema,
   buildNormalizedQuestion,
@@ -643,11 +645,14 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     res.json({ ok: true, stats });
   });
 
-  // ==================== ADMIN STEP-BY-STEP ESSAYS (CHEMISTRY 12) ====================
+  // ==================== ADMIN STEP-BY-STEP ESSAYS (CHEMISTRY 12 ONLY) ====================
   router.get('/essays', async (req, res) => {
-    const subject = parseSubjectFilter(String(req.query.subject ?? 'hoa-hoc-12'));
+    const subject = 'hoa-hoc-12' as const;
     const rawLesson = String(req.query.lesson ?? 'all');
-    const lesson: LessonId | 'all' = rawLesson === 'all' ? 'all' : (rawLesson as LessonId);
+    const lesson: LessonId | 'all' =
+      rawLesson !== 'all' && isValidLessonForSubject(subject, rawLesson)
+        ? (rawLesson as LessonId)
+        : 'all';
     const rawStatus = String(req.query.status ?? 'all');
     const status: EssayStatus | 'all' =
       rawStatus === 'draft' || rawStatus === 'published' ? rawStatus : 'all';
@@ -672,20 +677,30 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       });
       return;
     }
-    if (!isValidLessonForSubject(parsed.data.subject, parsed.data.lesson)) {
-      res.status(400).json({ error: 'Bài học không khớp môn học đã chọn.' });
+    if (parsed.data.subject !== 'hoa-hoc-12') {
+      res.status(400).json({
+        error: 'Endpoint quản lý tự luận từng bước chỉ hỗ trợ môn Hóa học 12 (hoa-hoc-12).',
+      });
+      return;
+    }
+    if (!isValidLessonForSubject('hoa-hoc-12', parsed.data.lesson)) {
+      res.status(400).json({ error: 'Bài học không khớp môn Hóa học 12.' });
       return;
     }
     const now = new Date().toISOString();
     const id = parsed.data.id ?? `HH12-TL-${Date.now().toString(36).toUpperCase()}`;
-    const existing = await store.getAdminEssayById(id);
-    if (existing) {
+    const [existingChem, existingHistory] = await Promise.all([
+      store.getAdminEssayById(id),
+      store.getAdminHistoryEssay(id),
+    ]);
+    if (existingChem || existingHistory) {
       res.status(409).json({ error: `ID bài tự luận "${id}" đã tồn tại.` });
       return;
     }
     const essay: AdminChemistryEssay = {
       ...parsed.data,
       id,
+      subject: 'hoa-hoc-12',
       lesson: parsed.data.lesson as LessonId,
       createdAt: now,
       updatedAt: now,
@@ -697,13 +712,13 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   router.put('/essays/:id', async (req, res) => {
     const existing = await store.getAdminEssayById(req.params.id);
     if (!existing) {
-      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần cập nhật.' });
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận Hóa học 12 cần cập nhật.' });
       return;
     }
     const parsed = essayPayloadSchema.safeParse({
       ...req.body,
       id: req.params.id,
-      subject: req.body?.subject ?? existing.subject,
+      subject: 'hoa-hoc-12',
     });
     if (!parsed.success) {
       res.status(400).json({
@@ -712,13 +727,14 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       });
       return;
     }
-    if (!isValidLessonForSubject(parsed.data.subject, parsed.data.lesson)) {
-      res.status(400).json({ error: 'Bài học không khớp môn học đã chọn.' });
+    if (!isValidLessonForSubject('hoa-hoc-12', parsed.data.lesson)) {
+      res.status(400).json({ error: 'Bài học không khớp môn Hóa học 12.' });
       return;
     }
     const updated: AdminChemistryEssay = {
       ...parsed.data,
       id: req.params.id,
+      subject: 'hoa-hoc-12',
       lesson: parsed.data.lesson as LessonId,
       createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
@@ -730,10 +746,85 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   router.delete('/essays/:id', async (req, res) => {
     const deleted = await store.deleteAdminEssay(req.params.id);
     if (!deleted) {
-      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần xóa.' });
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận Hóa học 12 cần xóa.' });
       return;
     }
     res.json({ ok: true });
+  });
+
+  // ==================== ADMIN HISTORY 12 ESSAYS (Q3 & Q4) + RECALL ====================
+  router.get('/history-recall', async (_req, res) => {
+    const essays = await store.listAdminHistoryEssays();
+    const published = essays.filter((e) => e.status === 'published').length;
+    const recallActive = essays.filter((e) => e.status === 'published' && e.recallEnabled).length;
+    const recallConfigured = essays.filter((e) => e.recallEnabled).length;
+    res.json({
+      essays,
+      stats: {
+        total: essays.length,
+        published,
+        draft: essays.length - published,
+        recallActive,
+        recallConfigured,
+      },
+    });
+  });
+
+  router.put('/history-recall/:id', async (req, res) => {
+    const existing = await store.getAdminHistoryEssay(req.params.id);
+    if (!existing) {
+      res.status(404).json({
+        error: 'Không tìm thấy nội dung tự luận Lịch sử 12 (chỉ hỗ trợ Câu 3 và Câu 4).',
+      });
+      return;
+    }
+    const parsed = adminHistoryEssayUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Dữ liệu tự luận Lịch sử 12 không hợp lệ.',
+        issues: parsed.error.issues,
+      });
+      return;
+    }
+    const now = new Date().toISOString();
+    const updated = await store.upsertAdminHistoryEssay({
+      ...existing,
+      title: parsed.data.title,
+      detailedMd: parsed.data.detailedMd,
+      conciseMd: parsed.data.conciseMd,
+      comparisonRows: parsed.data.comparisonRows,
+      recallGroups: parsed.data.recallGroups,
+      recallEnabled: parsed.data.recallEnabled,
+      status: parsed.data.status,
+      reviewedAt:
+        parsed.data.status === 'published' ? (existing.reviewedAt ?? now) : existing.reviewedAt,
+      updatedAt: now,
+    });
+    res.json({ essay: updated });
+  });
+
+  router.patch('/history-recall/:id/toggle', async (req, res) => {
+    const existing = await store.getAdminHistoryEssay(req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Không tìm thấy nội dung tự luận Lịch sử 12.' });
+      return;
+    }
+    const parsed = adminHistoryEssayToggleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Dữ liệu chuyển trạng thái không hợp lệ.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const nextStatus = parsed.data.status ?? existing.status;
+    const nextRecall = parsed.data.recallEnabled ?? existing.recallEnabled;
+    const updated = await store.upsertAdminHistoryEssay({
+      ...existing,
+      status: nextStatus,
+      recallEnabled: nextRecall,
+      reviewedAt: nextStatus === 'published' ? (existing.reviewedAt ?? now) : existing.reviewedAt,
+      updatedAt: now,
+    });
+    res.json({ essay: updated });
   });
 
   router.get('/settings', async (_req, res) => {
