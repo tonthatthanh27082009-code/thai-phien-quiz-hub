@@ -438,6 +438,8 @@ export function buildPgPoolConfig(databaseUrl: string) {
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
   };
 }
 
@@ -465,6 +467,9 @@ export class PgQuizStore implements QuizStoreLike {
   constructor(options: PgQuizStoreOptions) {
     this.options = options;
     this.pool = new Pool(buildPgPoolConfig(options.databaseUrl));
+    this.pool.on('error', (err) => {
+      console.error('PostgreSQL pool idle client error:', err);
+    });
   }
 
   async init(): Promise<void> {
@@ -504,6 +509,11 @@ export class PgQuizStore implements QuizStoreLike {
       this.options.directDatabaseUrl !== this.options.databaseUrl
         ? new Pool(buildPgPoolConfig(this.options.directDatabaseUrl))
         : null;
+    if (migrationPool) {
+      migrationPool.on('error', (err) => {
+        console.error('PostgreSQL migration pool idle client error:', err);
+      });
+    }
     const targetPool = migrationPool ?? this.pool;
     try {
       await targetPool.query(`

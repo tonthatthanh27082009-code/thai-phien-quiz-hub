@@ -109,7 +109,19 @@ export function createApp(config: AppConfig = {}): {
     });
   }
 
-  const ready = store.init();
+  let initState: 'initializing' | 'ready' | 'failed' = 'initializing';
+  const ready = store.init().then(
+    () => {
+      initState = 'ready';
+    },
+    (err) => {
+      initState = 'failed';
+      throw err;
+    },
+  );
+  // Prevent Node unhandledRejection before callers await `ready`;
+  // `ready` itself stays rejected for startup handling and `/api` middleware.
+  ready.catch(() => {});
 
   const app = express();
   app.set('trust proxy', 1);
@@ -125,6 +137,29 @@ export function createApp(config: AppConfig = {}): {
   });
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
+
+  // Lightweight liveness endpoint (no DB queries, independent of `ready` state).
+  app.get('/api/healthz', (_req, res) => {
+    res.status(200).json({
+      ok: true,
+      status: initState,
+      ready: initState === 'ready',
+      dbDriver: store.driver,
+      uptimeSec: Math.floor(process.uptime()),
+    });
+  });
+
+  // Lightweight readiness endpoint for Render `healthCheckPath` (no DB queries; reflects `initState` only).
+  app.get('/api/readyz', (_req, res) => {
+    const isReady = initState === 'ready';
+    res.status(isReady ? 200 : 503).json({
+      ok: isReady,
+      status: initState,
+      ready: isReady,
+      dbDriver: store.driver,
+      uptimeSec: Math.floor(process.uptime()),
+    });
+  });
 
   // Ensure async DB initialization has completed before serving any API requests.
   app.use('/api', async (_req, _res, next) => {
