@@ -39,6 +39,7 @@ import {
   adminLoginSchema,
   adminSettingsUpdateSchema,
   buildNormalizedQuestion,
+  bulkReviewQuestionsSchema,
   essayPayloadSchema,
   FEEDBACK_CATEGORY_VALUES,
   FEEDBACK_STATUS_VALUES,
@@ -170,6 +171,27 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     });
     const saved = await store.upsertQuestion(updated);
     res.json({ question: saved, stats: await store.getBankStats(saved.subject) });
+  });
+
+  router.post('/questions/bulk-review', async (req, res) => {
+    const parsed = bulkReviewQuestionsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? 'Danh sách câu hỏi cần duyệt không hợp lệ.',
+      });
+      return;
+    }
+    const result = await store.bulkUpdateQuestionReviewStatus(
+      parsed.data.ids,
+      parsed.data.reviewStatus,
+      parsed.data.reviewNote,
+    );
+    const subject = parseSubjectFilter(String(req.query.subject ?? 'all'));
+    res.json({
+      ok: true,
+      ...result,
+      stats: await store.getBankStats(subject),
+    });
   });
 
   router.delete('/questions/:id', async (req, res) => {
@@ -645,9 +667,10 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     res.json({ ok: true, stats });
   });
 
-  // ==================== ADMIN STEP-BY-STEP ESSAYS (CHEMISTRY 12 ONLY) ====================
+  // ==================== ADMIN STEP-BY-STEP & SELF-CHECK ESSAYS (CHEMISTRY 12 & BIOLOGY 12 ONLY) ====================
   router.get('/essays', async (req, res) => {
-    const subject = 'hoa-hoc-12' as const;
+    const rawSubject = String(req.query.subject ?? 'hoa-hoc-12');
+    const subject = rawSubject === 'sinh-hoc-12' ? ('sinh-hoc-12' as const) : ('hoa-hoc-12' as const);
     const rawLesson = String(req.query.lesson ?? 'all');
     const lesson: LessonId | 'all' =
       rawLesson !== 'all' && isValidLessonForSubject(subject, rawLesson)
@@ -659,6 +682,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     const search = typeof req.query.search === 'string' ? req.query.search.slice(0, 120) : '';
     const essays = await store.listAdminEssays({ subject, lesson, status, search });
     res.json({
+      subject,
       essays,
       stats: {
         total: essays.length,
@@ -677,30 +701,33 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       });
       return;
     }
-    if (parsed.data.subject !== 'hoa-hoc-12') {
+    if (parsed.data.subject !== 'hoa-hoc-12' && parsed.data.subject !== 'sinh-hoc-12') {
       res.status(400).json({
-        error: 'Endpoint quản lý tự luận từng bước chỉ hỗ trợ môn Hóa học 12 (hoa-hoc-12).',
+        error:
+          'Endpoint quản lý tự luận này chỉ hỗ trợ môn Hóa học 12 (hoa-hoc-12) và Sinh học 12 (sinh-hoc-12).',
       });
       return;
     }
-    if (!isValidLessonForSubject('hoa-hoc-12', parsed.data.lesson)) {
-      res.status(400).json({ error: 'Bài học không khớp môn Hóa học 12.' });
+    const essaySubject = parsed.data.subject;
+    if (!isValidLessonForSubject(essaySubject, parsed.data.lesson)) {
+      res.status(400).json({ error: `Bài học không khớp môn ${essaySubject}.` });
       return;
     }
     const now = new Date().toISOString();
-    const id = parsed.data.id ?? `HH12-TL-${Date.now().toString(36).toUpperCase()}`;
-    const [existingChem, existingHistory] = await Promise.all([
+    const idPrefix = essaySubject === 'sinh-hoc-12' ? 'SH12-TL-' : 'HH12-TL-';
+    const id = parsed.data.id ?? `${idPrefix}${Date.now().toString(36).toUpperCase()}`;
+    const [existingStandard, existingHistory] = await Promise.all([
       store.getAdminEssayById(id),
       store.getAdminHistoryEssay(id),
     ]);
-    if (existingChem || existingHistory) {
+    if (existingStandard || existingHistory) {
       res.status(409).json({ error: `ID bài tự luận "${id}" đã tồn tại.` });
       return;
     }
     const essay: AdminChemistryEssay = {
       ...parsed.data,
       id,
-      subject: 'hoa-hoc-12',
+      subject: essaySubject,
       lesson: parsed.data.lesson as LessonId,
       createdAt: now,
       updatedAt: now,
@@ -712,13 +739,13 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   router.put('/essays/:id', async (req, res) => {
     const existing = await store.getAdminEssayById(req.params.id);
     if (!existing) {
-      res.status(404).json({ error: 'Không tìm thấy bài tự luận Hóa học 12 cần cập nhật.' });
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần cập nhật.' });
       return;
     }
     const parsed = essayPayloadSchema.safeParse({
       ...req.body,
       id: req.params.id,
-      subject: 'hoa-hoc-12',
+      subject: existing.subject,
     });
     if (!parsed.success) {
       res.status(400).json({
@@ -727,14 +754,14 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
       });
       return;
     }
-    if (!isValidLessonForSubject('hoa-hoc-12', parsed.data.lesson)) {
-      res.status(400).json({ error: 'Bài học không khớp môn Hóa học 12.' });
+    if (!isValidLessonForSubject(existing.subject, parsed.data.lesson)) {
+      res.status(400).json({ error: `Bài học không khớp môn ${existing.subject}.` });
       return;
     }
     const updated: AdminChemistryEssay = {
       ...parsed.data,
       id: req.params.id,
-      subject: 'hoa-hoc-12',
+      subject: existing.subject,
       lesson: parsed.data.lesson as LessonId,
       createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
@@ -746,7 +773,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
   router.delete('/essays/:id', async (req, res) => {
     const deleted = await store.deleteAdminEssay(req.params.id);
     if (!deleted) {
-      res.status(404).json({ error: 'Không tìm thấy bài tự luận Hóa học 12 cần xóa.' });
+      res.status(404).json({ error: 'Không tìm thấy bài tự luận cần xóa.' });
       return;
     }
     res.json({ ok: true });

@@ -11,6 +11,7 @@ const EMPTY_COUNTS: SubjectCounts = {
   'lich-su-12': 0,
   'dia-ly-12': 0,
   'hoa-hoc-12': 0,
+  'sinh-hoc-12': 0,
 };
 
 interface SessionContextValue {

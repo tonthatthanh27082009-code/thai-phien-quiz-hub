@@ -3,6 +3,7 @@ import {
   FEEDBACK_LIMITS,
   NOTIFICATION_LIMITS,
   validateGoogleDriveUrl,
+  type BiologyLessonId,
   type ChemistryLessonId,
   type EssayStatus,
   type EssayStep,
@@ -23,7 +24,12 @@ import {
   type TfAnswer,
 } from '../shared/types.js';
 
-export const SUBJECT_IDS: [SubjectId, ...SubjectId[]] = ['lich-su-12', 'dia-ly-12', 'hoa-hoc-12'];
+export const SUBJECT_IDS: [SubjectId, ...SubjectId[]] = [
+  'lich-su-12',
+  'dia-ly-12',
+  'hoa-hoc-12',
+  'sinh-hoc-12',
+];
 
 export const HISTORY_LESSON_IDS: HistoryLessonId[] = [
   'bai-4',
@@ -64,6 +70,25 @@ export const CHEMISTRY_STATIC_LESSON_IDS: ChemistryLessonId[] = [
   'hoa-bai-16',
 ];
 
+export const BIOLOGY_STATIC_LESSON_IDS: BiologyLessonId[] = [
+  'sinh-bai-1',
+  'sinh-bai-2',
+  'sinh-bai-3',
+  'sinh-bai-4',
+  'sinh-bai-5',
+  'sinh-bai-6',
+  'sinh-bai-7',
+  'sinh-bai-8',
+  'sinh-bai-9',
+  'sinh-bai-10',
+  'sinh-bai-11',
+  'sinh-bai-12',
+  'sinh-bai-13',
+  'sinh-bai-14',
+  'sinh-bai-15',
+  'sinh-bai-16',
+];
+
 export function isValidLessonForSubject(subject: SubjectId, lesson: string): lesson is LessonId {
   if (subject === 'lich-su-12') {
     return HISTORY_LESSON_IDS.includes(lesson as HistoryLessonId);
@@ -72,6 +97,12 @@ export function isValidLessonForSubject(subject: SubjectId, lesson: string): les
     return (
       (CHEMISTRY_STATIC_LESSON_IDS as readonly string[]).includes(lesson) ||
       /^hoa-bai-\d{1,2}$/.test(lesson)
+    );
+  }
+  if (subject === 'sinh-hoc-12') {
+    return (
+      (BIOLOGY_STATIC_LESSON_IDS as readonly string[]).includes(lesson) ||
+      /^sinh-bai-\d{1,2}$/.test(lesson)
     );
   }
   return (
@@ -101,7 +132,7 @@ export const updateDisplayNameSchema = z.object({
 export const createAttemptSchema = z
   .object({
     subject: z.enum(SUBJECT_IDS).default('lich-su-12'),
-    questionCount: z.number().int().min(1).max(200),
+    questionCount: z.number().int().min(1).max(500),
     lesson: z.string().trim().min(1).optional().nullable(),
     questionType: z.enum(['all', 'mcq', 'true_false', 'short_answer']).optional().default('all'),
     knowledgeLessonId: z.string().trim().min(1).max(120).optional().nullable(),
@@ -202,6 +233,7 @@ export const FEEDBACK_SUBJECT_VALUES: [FeedbackSubject, ...FeedbackSubject[]] = 
   'lich-su-12',
   'dia-ly-12',
   'hoa-hoc-12',
+  'sinh-hoc-12',
   'both',
   'none',
 ];
@@ -288,6 +320,7 @@ export const NOTIFICATION_TARGET_VALUES: [NotificationTarget, ...NotificationTar
   'lich-su-12',
   'dia-ly-12',
   'hoa-hoc-12',
+  'sinh-hoc-12',
 ];
 
 export const NOTIFICATION_STATUS_VALUES: [NotificationStatus, ...NotificationStatus[]] = [
@@ -728,7 +761,38 @@ const essayStepSchema = z.discriminatedUnion('type', [
     displayAnswer: z.string().trim().min(1).max(300),
     explanationMd: z.string().trim().min(2).max(2000),
   }),
+  z.object({
+    id: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(2).max(200),
+    promptMd: z.string().trim().min(3).max(2000),
+    type: z.literal('self_check'),
+    placeholder: z.string().trim().max(300).optional(),
+    formulaHint: z.string().trim().min(2).max(1500),
+    rubric: z
+      .array(
+        z.object({
+          id: z.string().trim().min(1).max(40),
+          label: z.string().trim().min(2).max(600),
+          points: z.number().min(0).max(20),
+        }),
+      )
+      .min(1)
+      .max(12),
+    displayAnswer: z.string().trim().min(1).max(500),
+    explanationMd: z.string().trim().min(2).max(2000),
+  }),
 ]);
+
+export const bulkReviewQuestionsSchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(80)).min(1, 'Vui lòng chọn ít nhất 1 câu hỏi.').max(300),
+  reviewStatus: z.enum(['approved', 'needs_review']),
+  reviewNote: z
+    .string()
+    .trim()
+    .max(500)
+    .nullable()
+    .optional(),
+});
 
 export const essayPayloadSchema = z.object({
   id: z

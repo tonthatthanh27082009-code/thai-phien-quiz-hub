@@ -19,7 +19,8 @@ export function createEssaysRouter(store: QuizStoreLike, sessionSecret: string):
       res.status(401).json({ error: 'Vui lòng nhập mã truy cập và tên hiển thị để ôn tập tự luận.' });
       return;
     }
-    const subject = 'hoa-hoc-12' as const;
+    const rawSubject = String(req.query.subject ?? 'hoa-hoc-12');
+    const subject = rawSubject === 'sinh-hoc-12' ? ('sinh-hoc-12' as const) : ('hoa-hoc-12' as const);
     const rawLesson = String(req.query.lesson ?? 'all');
     const lesson: LessonId | 'all' =
       rawLesson !== 'all' && isValidLessonForSubject(subject, rawLesson) ? rawLesson : 'all';

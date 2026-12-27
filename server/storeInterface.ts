@@ -39,6 +39,7 @@ import type {
   PlayerSession,
   Question,
   QuestionTypeFilter,
+  ReviewStatus,
   ScoringConfig,
   StudentHistoryEssayStudy,
   StudentNotificationItem,
@@ -85,6 +86,11 @@ export interface QuizStoreLike {
   generateQuestionId(subject: SubjectId, lesson: LessonId): MaybePromise<string>;
   upsertQuestion(question: Question): MaybePromise<Question>;
   bulkUpsertQuestions(questions: Question[]): MaybePromise<{ created: number; updated: number }>;
+  bulkUpdateQuestionReviewStatus(
+    ids: string[],
+    reviewStatus: ReviewStatus,
+    reviewNote?: string | null,
+  ): MaybePromise<{ updatedCount: number; updatedIds: string[] }>;
   softDeleteQuestion(id: string): MaybePromise<boolean>;
 
   // Attempts

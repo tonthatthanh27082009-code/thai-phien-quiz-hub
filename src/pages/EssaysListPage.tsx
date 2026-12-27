@@ -5,14 +5,15 @@ import {
   ChevronRight,
   Circle,
   ClipboardList,
+  Dna,
   FlaskConical,
   Search,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
-  CHEMISTRY_LESSONS,
   DIFFICULTY_LABELS,
+  getLessonsBySubject,
   getLessonShortLabel,
   type ChemistryEssaySummary,
   type LessonId,
@@ -23,6 +24,12 @@ import { api, ApiError } from '../lib/api';
 type ProgressFilter = 'all' | 'completed' | 'incomplete';
 
 export function EssaysListPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const subject: 'hoa-hoc-12' | 'sinh-hoc-12' =
+    searchParams.get('subject') === 'sinh-hoc-12' ? 'sinh-hoc-12' : 'hoa-hoc-12';
+  const isBiology = subject === 'sinh-hoc-12';
+  const SubjectIcon = isBiology ? Dna : FlaskConical;
+
   const [essays, setEssays] = useState<ChemistryEssaySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -34,25 +41,30 @@ export function EssaysListPage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.listEssays({ subject: 'hoa-hoc-12' });
+      const data = await api.listEssays({ subject });
       setEssays(data.essays);
     } catch (err) {
       setError(
-        err instanceof ApiError ? err.message : 'Không thể tải danh sách bài tự luận Hóa học 12.',
+        err instanceof ApiError
+          ? err.message
+          : `Không thể tải danh sách bài tự luận ${isBiology ? 'Sinh học 12' : 'Hóa học 12'}.`,
       );
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isBiology, subject]);
 
   useEffect(() => {
+    setLessonFilter('all');
+    setProgressFilter('all');
+    setSearch('');
     void loadEssays();
   }, [loadEssays]);
 
   const lessonsWithEssays = useMemo(() => {
     const present = new Set(essays.map((e) => e.lesson));
-    return CHEMISTRY_LESSONS.filter((l) => present.has(l.id));
-  }, [essays]);
+    return getLessonsBySubject(subject).filter((l) => present.has(l.id));
+  }, [essays, subject]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -87,29 +99,53 @@ export function EssaysListPage() {
             <ArrowLeft className="h-4 w-4" />
             Về trang chủ
           </Link>
-          <Link
-            to="/knowledge?subject=hoa-hoc-12"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-accent hover:text-accent"
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            Lý thuyết Hóa học 12
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setSearchParams({ subject: 'hoa-hoc-12' }, { replace: true })}
+                className={`rounded-md px-2.5 py-1 ${
+                  !isBiology ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Hóa học 12
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchParams({ subject: 'sinh-hoc-12' }, { replace: true })}
+                className={`rounded-md px-2.5 py-1 ${
+                  isBiology ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Sinh học 12
+              </button>
+            </div>
+            <Link
+              to={`/knowledge?subject=${subject}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-accent hover:text-accent"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Lý thuyết {isBiology ? 'Sinh học 12' : 'Hóa học 12'}
+            </Link>
+          </div>
         </div>
 
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-accent">
-                <FlaskConical className="h-3.5 w-3.5" />
-                Hóa học 12 · Tự luận theo từng bước
+                <SubjectIcon className="h-3.5 w-3.5" />
+                {isBiology
+                  ? 'Sinh học 12 · Tự luận & tự đối chiếu thang điểm'
+                  : 'Hóa học 12 · Tự luận theo từng bước'}
               </p>
               <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
-                ÔN TẬP TỰ LUẬN HÓA HỌC 12
+                {isBiology ? 'ÔN TẬP TỰ LUẬN SINH HỌC 12' : 'ÔN TẬP TỰ LUẬN HÓA HỌC 12'}
               </h1>
               <p className="mt-1 text-sm text-slate-600">
-                Mỗi bài tự luận được tách thành các bước hướng dẫn rõ ràng (cân bằng phương trình,
-                tính số mol, tính khối lượng, lập luận lý thuyết), có gợi ý công thức và lưu tiến độ
-                tự động.
+                {isBiology
+                  ? 'Viết câu trả lời tự luận của riêng bạn, đối chiếu với đáp án mẫu chi tiết và tự đánh giá từng ý theo thang điểm (không chấm sai máy móc theo từng chữ).'
+                  : 'Mỗi bài tự luận được tách thành các bước hướng dẫn rõ ràng (cân bằng phương trình, tính số mol, tính khối lượng, lập luận lý thuyết), có gợi ý công thức và lưu tiến độ tự động.'}
               </p>
             </div>
           </div>

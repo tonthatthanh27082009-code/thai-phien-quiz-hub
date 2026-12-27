@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  BIOLOGY_LESSONS,
   CHEMISTRY_LESSONS,
   DIFFICULTY_LABELS,
   getLessonShortLabel,
@@ -55,11 +56,33 @@ const DEFAULT_STEPS_TEMPLATE: EssayStep[] = [
   },
 ];
 
+const DEFAULT_BIO_STEPS_TEMPLATE: EssayStep[] = [
+  {
+    id: 'step-1',
+    title: 'Trình bày bài làm tự luận và tự đối chiếu thang điểm',
+    promptMd:
+      'Nhập câu trả lời tự luận của bạn vào khung bên dưới, sau đó nhấn Đối chiếu đáp án & thang điểm để tự chấm từng tiêu chí.',
+    type: 'self_check',
+    placeholder: 'Trình bày các luận điểm, công thức hoặc sơ đồ giải của bạn tại đây...',
+    formulaHint: 'Nêu đủ các luận điểm chính theo SGK Sinh học 12.',
+    rubric: [
+      { id: 'r1', label: 'Luận điểm 1', points: 1 },
+      { id: 'r2', label: 'Luận điểm 2', points: 1 },
+    ],
+    displayAnswer: 'Tóm tắt các ý cốt lõi của bài tự luận.',
+    explanationMd: 'Ghi chú lưu ý trình bày và lỗi cần tránh.',
+  },
+];
+
 export function AdminEssaysSection({
   onNotice,
   onError,
   onUnauthorized,
 }: AdminEssaysSectionProps) {
+  const [subject, setSubject] = useState<'hoa-hoc-12' | 'sinh-hoc-12'>('hoa-hoc-12');
+  const subjectLessons = subject === 'sinh-hoc-12' ? BIOLOGY_LESSONS : CHEMISTRY_LESSONS;
+  const subjectLabel = subject === 'sinh-hoc-12' ? 'Sinh học 12' : 'Hóa học 12';
+
   const [essays, setEssays] = useState<AdminChemistryEssay[]>([]);
   const [stats, setStats] = useState({ total: 0, published: 0, draft: 0 });
   const [loading, setLoading] = useState(true);
@@ -92,7 +115,7 @@ export function AdminEssaysSection({
     setLoading(true);
     try {
       const data = await api.getAdminEssays({
-        subject: 'hoa-hoc-12',
+        subject,
         lesson: lessonFilter,
         status: statusFilter,
         search,
@@ -108,7 +131,7 @@ export function AdminEssaysSection({
     } finally {
       setLoading(false);
     }
-  }, [lessonFilter, onError, onUnauthorized, search, statusFilter]);
+  }, [lessonFilter, onError, onUnauthorized, search, statusFilter, subject]);
 
   useEffect(() => {
     void loadEssays();
@@ -117,15 +140,23 @@ export function AdminEssaysSection({
   function openCreate() {
     setEditing(null);
     setId('');
-    setLesson('hoa-bai-8');
-    setExamRef('Đề bổ sung – Phần IV');
+    setLesson(subject === 'sinh-hoc-12' ? 'sinh-bai-1' : 'hoa-bai-8');
+    setExamRef(
+      subject === 'sinh-hoc-12' ? 'Đề cương HKI Sinh 12 – Phần IV' : 'Đề bổ sung – Phần IV',
+    );
     setTitle('');
     setDifficulty('thong_hieu');
     setSortOrder(essays.length + 1);
     setStatus('published');
     setProblemMd('');
     setFullSolutionMd('');
-    setStepsJsonText(JSON.stringify(DEFAULT_STEPS_TEMPLATE, null, 2));
+    setStepsJsonText(
+      JSON.stringify(
+        subject === 'sinh-hoc-12' ? DEFAULT_BIO_STEPS_TEMPLATE : DEFAULT_STEPS_TEMPLATE,
+        null,
+        2,
+      ),
+    );
     setPreviewMode(false);
     setFormError(null);
     setModalOpen(true);
@@ -224,7 +255,7 @@ export function AdminEssaysSection({
     try {
       const payload = {
         ...(id.trim() ? { id: id.trim() } : {}),
-        subject: 'hoa-hoc-12',
+        subject: editing ? editing.subject : subject,
         lesson,
         examRef: examRef.trim(),
         title: title.trim(),
@@ -258,10 +289,44 @@ export function AdminEssaysSection({
 
   return (
     <div className="mt-5 space-y-5">
+      {/* Subject Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs font-semibold text-slate-500">Môn tự luận:</span>
+          {(
+            [
+              { id: 'hoa-hoc-12', label: 'Hóa học 12 (từng bước)' },
+              { id: 'sinh-hoc-12', label: 'Sinh học 12 (tự đối chiếu)' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setSubject(item.id);
+                setLessonFilter('all');
+                setStatusFilter('all');
+                setSearch('');
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold sm:text-sm ${
+                subject === item.id
+                  ? 'bg-slate-900 text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span className="text-xs text-slate-500">
+          Dữ liệu tự luận Hóa học 12, Sinh học 12 và Lịch sử 12 hoàn toàn tách biệt.
+        </span>
+      </div>
+
       {/* Stats Row */}
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Tổng bài tự luận Hóa 12</p>
+          <p className="text-xs text-slate-500">Tổng bài tự luận {subjectLabel}</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -280,7 +345,7 @@ export function AdminEssaysSection({
           <div className="flex items-center gap-2">
             <ClipboardList className="h-5 w-5 text-accent" />
             <h2 className="text-sm font-bold text-slate-900 sm:text-base">
-              Quản lý Tự luận theo từng bước (Hóa học 12)
+              Quản lý Tự luận ({subjectLabel})
             </h2>
           </div>
           <button
@@ -312,7 +377,7 @@ export function AdminEssaysSection({
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
           >
             <option value="all">Tất cả bài học</option>
-            {CHEMISTRY_LESSONS.map((l) => (
+            {subjectLessons.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.shortLabel}
               </option>
@@ -507,7 +572,9 @@ export function AdminEssaysSection({
                       value={id}
                       disabled={Boolean(editing)}
                       onChange={(e) => setId(e.target.value)}
-                      placeholder="VD: HH12-TL-D5-1A"
+                      placeholder={
+                        subject === 'sinh-hoc-12' ? 'VD: SH12-TL-B01-03' : 'VD: HH12-TL-D5-1A'
+                      }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
                     />
                   </div>
@@ -518,7 +585,7 @@ export function AdminEssaysSection({
                       onChange={(e) => setLesson(e.target.value as LessonId)}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
-                      {CHEMISTRY_LESSONS.map((l) => (
+                      {subjectLessons.map((l) => (
                         <option key={l.id} value={l.id}>
                           {l.shortLabel}
                         </option>

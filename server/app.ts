@@ -24,9 +24,12 @@ export interface AppConfig {
   seedPath?: string;
   geoSeedPath?: string;
   chemSeedPath?: string;
+  bioSeedPath?: string;
   knowledgeSeedPath?: string;
   chemKnowledgeSeedPath?: string;
+  bioKnowledgeSeedPath?: string;
   chemEssaysSeedPath?: string;
+  bioEssaysSeedPath?: string;
   historyRecallSeedPath?: string;
   clientDistDir?: string;
   sessionSecret?: string;
@@ -50,6 +53,10 @@ export function createApp(config: AppConfig = {}): {
     rootDir,
     config.chemSeedPath ?? 'data/seed-chemistry-questions.json',
   );
+  const bioSeedPath = path.resolve(
+    rootDir,
+    config.bioSeedPath ?? 'data/seed-biology-questions.json',
+  );
   const knowledgeSeedPath = path.resolve(
     rootDir,
     config.knowledgeSeedPath ?? 'data/seed-knowledge.json',
@@ -58,9 +65,17 @@ export function createApp(config: AppConfig = {}): {
     rootDir,
     config.chemKnowledgeSeedPath ?? 'data/seed-chemistry-knowledge.json',
   );
+  const bioKnowledgeSeedPath = path.resolve(
+    rootDir,
+    config.bioKnowledgeSeedPath ?? 'data/seed-biology-knowledge.json',
+  );
   const chemEssaysSeedPath = path.resolve(
     rootDir,
     config.chemEssaysSeedPath ?? 'data/seed-chemistry-essays.json',
+  );
+  const bioEssaysSeedPath = path.resolve(
+    rootDir,
+    config.bioEssaysSeedPath ?? 'data/seed-biology-essays.json',
   );
   const historyRecallSeedPath = path.resolve(
     rootDir,
@@ -86,9 +101,12 @@ export function createApp(config: AppConfig = {}): {
       seedPath,
       geoSeedPath,
       chemSeedPath,
+      bioSeedPath,
       knowledgeSeedPath,
       chemKnowledgeSeedPath,
+      bioKnowledgeSeedPath,
       chemEssaysSeedPath,
+      bioEssaysSeedPath,
       historyRecallSeedPath,
       defaultAccessCode,
       defaultAdminPassword,
@@ -100,9 +118,12 @@ export function createApp(config: AppConfig = {}): {
       seedPath,
       geoSeedPath,
       chemSeedPath,
+      bioSeedPath,
       knowledgeSeedPath,
       chemKnowledgeSeedPath,
+      bioKnowledgeSeedPath,
       chemEssaysSeedPath,
+      bioEssaysSeedPath,
       historyRecallSeedPath,
       defaultAccessCode,
       defaultAdminPassword,

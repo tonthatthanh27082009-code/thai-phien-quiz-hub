@@ -16,6 +16,17 @@ import {
 } from '@shared/types';
 import { formatScore } from '../lib/format';
 import { ChemText, formatCalculationDisplay } from './ChemTextRenderer';
+import { MarkdownRenderer } from './MarkdownRenderer';
+
+function hasMarkdownTable(text: string): boolean {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    if (lines[i].includes('|') && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      return true;
+    }
+  }
+  return false;
+}
 
 interface QuestionCardProps {
   index: number;
@@ -131,11 +142,16 @@ export function QuestionCard({
         <ChemText text={question.questionText} />
       </h2>
 
-      {question.passage && (
-        <blockquote className="mt-4 rounded-lg border-l-4 border-accent/60 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-700">
-          <ChemText text={question.passage} />
-        </blockquote>
-      )}
+      {question.passage &&
+        (hasMarkdownTable(question.passage) ? (
+          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-3">
+            <MarkdownRenderer content={question.passage} />
+          </div>
+        ) : (
+          <blockquote className="mt-4 rounded-lg border-l-4 border-accent/60 bg-slate-50 px-4 py-3 text-sm leading-relaxed text-slate-700">
+            <ChemText text={question.passage} />
+          </blockquote>
+        ))}
 
       {question.media && question.media.length > 0 && (
         <div className="mt-4 space-y-3">

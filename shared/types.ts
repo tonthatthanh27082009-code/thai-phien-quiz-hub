@@ -1,4 +1,4 @@
-export type SubjectId = 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12';
+export type SubjectId = 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12' | 'sinh-hoc-12';
 
 export type HistoryLessonId =
   | 'bai-4'
@@ -38,7 +38,30 @@ export type ChemistryLessonId =
   | 'hoa-bai-16'
   | `hoa-bai-${number}`;
 
-export type LessonId = HistoryLessonId | GeographyLessonId | ChemistryLessonId;
+export type BiologyLessonId =
+  | 'sinh-bai-1'
+  | 'sinh-bai-2'
+  | 'sinh-bai-3'
+  | 'sinh-bai-4'
+  | 'sinh-bai-5'
+  | 'sinh-bai-6'
+  | 'sinh-bai-7'
+  | 'sinh-bai-8'
+  | 'sinh-bai-9'
+  | 'sinh-bai-10'
+  | 'sinh-bai-11'
+  | 'sinh-bai-12'
+  | 'sinh-bai-13'
+  | 'sinh-bai-14'
+  | 'sinh-bai-15'
+  | 'sinh-bai-16'
+  | `sinh-bai-${number}`;
+
+export type LessonId =
+  | HistoryLessonId
+  | GeographyLessonId
+  | ChemistryLessonId
+  | BiologyLessonId;
 export type QuestionTypeFilter = 'all' | QuestionType;
 export type KnowledgeImportance = 'trong_tam' | 'kien_thuc_nen' | 'mo_rong';
 export type KnowledgeStatus = 'draft' | 'reviewed' | 'published';
@@ -82,6 +105,13 @@ export const SUBJECTS: SubjectMeta[] = [
     description:
       'Ôn tập Hóa học lớp 12 HK I (Ester – Lipid, Carbohydrate, Nitrogen, Polymer, Pin điện & Điện phân) gồm trắc nghiệm, trả lời ngắn và tự luận từng bước.',
   },
+  {
+    id: 'sinh-hoc-12',
+    name: 'Sinh học 12',
+    shortName: 'Sinh học',
+    description:
+      'Ôn tập Sinh học lớp 12 HK I (Bài 1 đến Bài 16: Di truyền phân tử, NST, Quy luật di truyền, Đột biến, Di truyền học người) với đủ 4 dạng câu hỏi và hình minh họa.',
+  },
 ];
 
 export const SUBJECT_MAP: Record<SubjectId, SubjectMeta> = SUBJECTS.reduce(
@@ -97,11 +127,19 @@ export type SubjectCounts = Record<SubjectId, number>;
 export function normalizeSubjectId(raw: string | null | undefined): SubjectId {
   if (raw === 'dia-ly-12') return 'dia-ly-12';
   if (raw === 'hoa-hoc-12') return 'hoa-hoc-12';
+  if (raw === 'sinh-hoc-12') return 'sinh-hoc-12';
   return 'lich-su-12';
 }
 
 export function parseSubjectFilter(raw: string | null | undefined): SubjectId | 'all' {
-  if (raw === 'lich-su-12' || raw === 'dia-ly-12' || raw === 'hoa-hoc-12') return raw;
+  if (
+    raw === 'lich-su-12' ||
+    raw === 'dia-ly-12' ||
+    raw === 'hoa-hoc-12' ||
+    raw === 'sinh-hoc-12'
+  ) {
+    return raw;
+  }
   return 'all';
 }
 
@@ -599,7 +637,143 @@ export const CHEMISTRY_LESSONS: LessonMeta[] = [
   },
 ];
 
-export const LESSONS: LessonMeta[] = [...HISTORY_LESSONS, ...GEOGRAPHY_LESSONS, ...CHEMISTRY_LESSONS];
+export const BIOLOGY_LESSONS: LessonMeta[] = [
+  {
+    id: 'sinh-bai-1',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 1: DNA & Tái bản DNA',
+    title: 'Bài 1: DNA và cơ chế tái bản DNA',
+    group: 'trong_tam',
+    targetCount: 19,
+  },
+  {
+    id: 'sinh-bai-2',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 2: Gene & Truyền TT di truyền',
+    title: 'Bài 2: Gene, hệ gene và quá trình truyền thông tin di truyền',
+    group: 'trong_tam',
+    targetCount: 25,
+  },
+  {
+    id: 'sinh-bai-3',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 3: Điều hòa biểu hiện gene',
+    title: 'Bài 3: Điều hòa biểu hiện gene',
+    group: 'trong_tam',
+    targetCount: 14,
+  },
+  {
+    id: 'sinh-bai-4',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 4: Đột biến gene',
+    title: 'Bài 4: Đột biến gene',
+    group: 'trong_tam',
+    targetCount: 15,
+  },
+  {
+    id: 'sinh-bai-5',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 5: Công nghệ gene',
+    title: 'Bài 5: Công nghệ gene',
+    group: 'trong_tam',
+    targetCount: 15,
+  },
+  {
+    id: 'sinh-bai-6',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 6: Thực hành tách chiết DNA',
+    title: 'Bài 6: Thực hành tách chiết DNA',
+    group: 'bo_tro',
+    targetCount: 5,
+  },
+  {
+    id: 'sinh-bai-7',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 7: Cấu trúc & chức năng NST',
+    title: 'Bài 7: Cấu trúc và chức năng nhiễm sắc thể',
+    group: 'trong_tam',
+    targetCount: 13,
+  },
+  {
+    id: 'sinh-bai-8',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 8: Học thuyết Mendel',
+    title: 'Bài 8: Học thuyết di truyền Mendel',
+    group: 'trong_tam',
+    targetCount: 15,
+  },
+  {
+    id: 'sinh-bai-9',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 9: Mở rộng học thuyết Mendel',
+    title: 'Bài 9: Mở rộng học thuyết Mendel',
+    group: 'trong_tam',
+    targetCount: 15,
+  },
+  {
+    id: 'sinh-bai-10',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 10: Di truyền giới tính',
+    title: 'Bài 10: Di truyền giới tính và di truyền liên kết với giới tính',
+    group: 'trong_tam',
+    targetCount: 16,
+  },
+  {
+    id: 'sinh-bai-11',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 11: Liên kết & Hoán vị gene',
+    title: 'Bài 11: Liên kết gene và hoán vị gene',
+    group: 'trong_tam',
+    targetCount: 16,
+  },
+  {
+    id: 'sinh-bai-12',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 12: Đột biến NST',
+    title: 'Bài 12: Đột biến nhiễm sắc thể',
+    group: 'trong_tam',
+    targetCount: 23,
+  },
+  {
+    id: 'sinh-bai-13',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 13: Di truyền học người',
+    title: 'Bài 13: Di truyền học người và di truyền y học',
+    group: 'trong_tam',
+    targetCount: 13,
+  },
+  {
+    id: 'sinh-bai-14',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 14: Thực hành quan sát ĐB NST',
+    title: 'Bài 14: Thực hành quan sát một số dạng đột biến NST',
+    group: 'bo_tro',
+    targetCount: 2,
+  },
+  {
+    id: 'sinh-bai-15',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 15: Di truyền ngoài nhân',
+    title: 'Bài 15: Di truyền ngoài nhân',
+    group: 'trong_tam',
+    targetCount: 12,
+  },
+  {
+    id: 'sinh-bai-16',
+    subject: 'sinh-hoc-12',
+    shortLabel: 'Bài 16: Tương tác KG–MT & Chọn giống',
+    title: 'Bài 16: Tương tác giữa kiểu gene với môi trường và thành tựu chọn giống',
+    group: 'trong_tam',
+    targetCount: 14,
+  },
+];
+
+export const LESSONS: LessonMeta[] = [
+  ...HISTORY_LESSONS,
+  ...GEOGRAPHY_LESSONS,
+  ...CHEMISTRY_LESSONS,
+  ...BIOLOGY_LESSONS,
+];
 
 export const LESSON_MAP: Record<string, LessonMeta> = LESSONS.reduce(
   (acc, item) => {
@@ -613,6 +787,7 @@ export function getLessonsBySubject(subject: SubjectId | 'all'): LessonMeta[] {
   if (subject === 'all') return LESSONS;
   if (subject === 'dia-ly-12') return GEOGRAPHY_LESSONS;
   if (subject === 'hoa-hoc-12') return CHEMISTRY_LESSONS;
+  if (subject === 'sinh-hoc-12') return BIOLOGY_LESSONS;
   return HISTORY_LESSONS;
 }
 
@@ -623,6 +798,8 @@ export function getLessonShortLabel(lessonId: string): string {
   if (diaMatch) return `Bài ${diaMatch[1]}`;
   const hoaMatch = lessonId.match(/^hoa-bai-(\d+)$/);
   if (hoaMatch) return `Bài ${hoaMatch[1]}`;
+  const sinhMatch = lessonId.match(/^sinh-bai-(\d+)$/);
+  if (sinhMatch) return `Bài ${sinhMatch[1]}`;
   return lessonId;
 }
 
@@ -788,7 +965,13 @@ export type FeedbackCategory =
   | 'ui_feature'
   | 'other';
 
-export type FeedbackSubject = 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12' | 'both' | 'none';
+export type FeedbackSubject =
+  | 'lich-su-12'
+  | 'dia-ly-12'
+  | 'hoa-hoc-12'
+  | 'sinh-hoc-12'
+  | 'both'
+  | 'none';
 
 export type FeedbackStatus = 'new' | 'reviewing' | 'accepted' | 'resolved' | 'rejected';
 
@@ -814,6 +997,7 @@ export const FEEDBACK_SUBJECTS: readonly FeedbackSubject[] = [
   'lich-su-12',
   'dia-ly-12',
   'hoa-hoc-12',
+  'sinh-hoc-12',
   'both',
   'none',
 ] as const;
@@ -822,6 +1006,7 @@ export const FEEDBACK_SUBJECT_LABELS: Record<FeedbackSubject, string> = {
   'lich-su-12': 'Lịch sử',
   'dia-ly-12': 'Địa lý',
   'hoa-hoc-12': 'Hóa học',
+  'sinh-hoc-12': 'Sinh học',
   both: 'Nhiều môn / Tất cả',
   none: 'Không liên quan đến môn học',
 };
@@ -979,7 +1164,12 @@ export interface AdminFeedbackListResponse {
 // ==================== NOTIFICATION CENTER ("HỆ THỐNG THÔNG BÁO") ====================
 
 export type NotificationPriority = 'normal' | 'important' | 'urgent';
-export type NotificationTarget = 'all' | 'lich-su-12' | 'dia-ly-12' | 'hoa-hoc-12';
+export type NotificationTarget =
+  | 'all'
+  | 'lich-su-12'
+  | 'dia-ly-12'
+  | 'hoa-hoc-12'
+  | 'sinh-hoc-12';
 export type NotificationStatus = 'draft' | 'published';
 
 export const NOTIFICATION_PRIORITIES: readonly NotificationPriority[] = [
@@ -999,6 +1189,7 @@ export const NOTIFICATION_TARGETS: readonly NotificationTarget[] = [
   'lich-su-12',
   'dia-ly-12',
   'hoa-hoc-12',
+  'sinh-hoc-12',
 ] as const;
 
 export const NOTIFICATION_TARGET_LABELS: Record<NotificationTarget, string> = {
@@ -1006,6 +1197,7 @@ export const NOTIFICATION_TARGET_LABELS: Record<NotificationTarget, string> = {
   'lich-su-12': 'Học sinh sử dụng môn Lịch sử',
   'dia-ly-12': 'Học sinh sử dụng môn Địa lý',
   'hoa-hoc-12': 'Học sinh sử dụng môn Hóa học',
+  'sinh-hoc-12': 'Học sinh sử dụng môn Sinh học',
 };
 
 export const NOTIFICATION_STATUSES: readonly NotificationStatus[] = [
@@ -1086,8 +1278,14 @@ export interface AdminNotificationsListResponse {
 
 // ==================== CHEMISTRY STEP-BY-STEP ESSAYS ("TỰ LUẬN TỪNG BƯỚC") ====================
 
-export type EssayStepType = 'number' | 'coefficients' | 'text' | 'multi_select';
+export type EssayStepType = 'number' | 'coefficients' | 'text' | 'multi_select' | 'self_check';
 export type EssayStatus = 'draft' | 'published';
+
+export interface EssayStepSelfCheckCriterion {
+  id: string;
+  label: string;
+  points: number;
+}
 
 export interface EssayStepNumber {
   id: string;
@@ -1147,11 +1345,24 @@ export interface EssayStepMultiSelect {
   explanationMd: string;
 }
 
+export interface EssayStepSelfCheck {
+  id: string;
+  title: string;
+  promptMd: string;
+  type: 'self_check';
+  placeholder?: string;
+  formulaHint: string;
+  rubric: EssayStepSelfCheckCriterion[];
+  displayAnswer: string;
+  explanationMd: string;
+}
+
 export type EssayStep =
   | EssayStepNumber
   | EssayStepCoefficients
   | EssayStepText
-  | EssayStepMultiSelect;
+  | EssayStepMultiSelect
+  | EssayStepSelfCheck;
 
 export type ClientEssayStep =
   | {
@@ -1187,13 +1398,22 @@ export type ClientEssayStep =
       type: 'multi_select';
       formulaHint: string;
       options: Array<{ id: string; label: string }>;
+    }
+  | {
+      id: string;
+      title: string;
+      promptMd: string;
+      type: 'self_check';
+      placeholder?: string;
+      formulaHint: string;
     };
 
 export type EssayStepAnswer =
   | { type: 'number'; value: string }
   | { type: 'coefficients'; values: string[] }
   | { type: 'text'; value: string }
-  | { type: 'multi_select'; selectedIds: string[] };
+  | { type: 'multi_select'; selectedIds: string[] }
+  | { type: 'self_check'; text: string; checkedCriterionIds: string[] };
 
 export interface EssayStepCheckResult {
   stepId: string;
@@ -1202,6 +1422,9 @@ export interface EssayStepCheckResult {
   displayAnswer: string;
   explanationMd: string;
   optionFeedback?: Array<{ id: string; isCorrect: boolean; explanation: string }>;
+  rubric?: EssayStepSelfCheckCriterion[];
+  selfScore?: number;
+  maxSelfScore?: number;
   checkedAt: string;
 }
 

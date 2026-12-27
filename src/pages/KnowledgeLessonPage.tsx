@@ -269,13 +269,19 @@ export function KnowledgeLessonPage() {
                 </div>
 
                 <div className="flex shrink-0 flex-wrap gap-2">
-                  {lesson.subject === 'hoa-hoc-12' && (
+                  {(lesson.subject === 'hoa-hoc-12' || lesson.subject === 'sinh-hoc-12') && (
                     <Link
-                      to="/essays"
+                      to={
+                        lesson.subject === 'sinh-hoc-12'
+                          ? '/essays?subject=sinh-hoc-12'
+                          : '/essays'
+                      }
                       className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-4 py-3 text-sm font-semibold text-emerald-800 hover:bg-emerald-50"
                     >
                       <ClipboardList className="h-4 w-4" />
-                      Tự luận từng bước
+                      {lesson.subject === 'sinh-hoc-12'
+                        ? 'Tự luận Sinh 12'
+                        : 'Tự luận từng bước'}
                     </Link>
                   )}
                   {lesson.lessonKey && lesson.questionCounts.total > 0 && (

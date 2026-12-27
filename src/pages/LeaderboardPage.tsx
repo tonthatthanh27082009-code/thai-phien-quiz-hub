@@ -26,6 +26,7 @@ const SUBJECT_TABS: { value: SubjectId | 'all'; label: string }[] = [
   { value: 'lich-su-12', label: 'Lịch sử 12' },
   { value: 'dia-ly-12', label: 'Địa lí 12' },
   { value: 'hoa-hoc-12', label: 'Hóa học 12' },
+  { value: 'sinh-hoc-12', label: 'Sinh học 12' },
 ];
 
 export function LeaderboardPage() {

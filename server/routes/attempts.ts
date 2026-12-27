@@ -34,8 +34,10 @@ export function createAttemptsRouter(store: QuizStoreLike, sessionSecret: string
         ...SUBJECTS.map((s) => store.getLessonQuestionCounts(s.id)),
       ]);
     const subjectTypeCounts = {} as Record<SubjectId, LessonQuestionCounts>;
+    const subjectLessonCounts = {} as Record<SubjectId, Record<string, LessonQuestionCounts>>;
     SUBJECTS.forEach((s, idx) => {
       const map = lessonCountMaps[idx] ?? {};
+      subjectLessonCounts[s.id] = map;
       const agg: LessonQuestionCounts = { total: 0, mcq: 0, trueFalse: 0, shortAnswer: 0 };
       for (const c of Object.values(map)) {
         agg.total += c.total;
@@ -51,6 +53,7 @@ export function createAttemptsRouter(store: QuizStoreLike, sessionSecret: string
       approvedQuestionCount: subjectCounts['lich-su-12'],
       subjectCounts,
       subjectTypeCounts,
+      subjectLessonCounts,
       scoringConfig,
     });
   });

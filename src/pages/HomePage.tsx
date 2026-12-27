@@ -3,6 +3,7 @@ import {
   BookOpen,
   ChevronRight,
   ClipboardList,
+  Dna,
   FlaskConical,
   Globe2,
   MessageSquarePlus,
@@ -17,6 +18,7 @@ import {
   SUBJECT_MAP,
   SUBJECTS,
   type AttemptSummary,
+  type LessonId,
   type LessonQuestionCounts,
   type QuestionTypeFilter,
   type SubjectCounts,
@@ -45,6 +47,9 @@ export function HomePage() {
   const [subjectTypeCounts, setSubjectTypeCounts] = useState<
     Partial<Record<SubjectId, LessonQuestionCounts>>
   >({});
+  const [subjectLessonCounts, setSubjectLessonCounts] = useState<
+    Partial<Record<SubjectId, Record<string, LessonQuestionCounts>>>
+  >({});
   const [historyFilter, setHistoryFilter] = useState<SubjectId | 'all'>('all');
   const [loadingList, setLoadingList] = useState(true);
 
@@ -63,6 +68,9 @@ export function HomePage() {
       setCounts(data.subjectCounts);
       if (data.subjectTypeCounts) {
         setSubjectTypeCounts(data.subjectTypeCounts);
+      }
+      if (data.subjectLessonCounts) {
+        setSubjectLessonCounts(data.subjectLessonCounts);
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -84,15 +92,18 @@ export function HomePage() {
     setModalOpen(true);
   }
 
-  async function handleStartQuiz(count: number, questionType?: QuestionTypeFilter) {
+  async function handleStartQuiz(
+    count: number,
+    questionType?: QuestionTypeFilter,
+    lesson?: LessonId | null,
+  ) {
     setCreating(true);
     setCreateError(null);
     try {
-      const created = await api.createAttempt(
-        selectedSubject,
-        count,
-        questionType && questionType !== 'all' ? { questionType } : undefined,
-      );
+      const created = await api.createAttempt(selectedSubject, count, {
+        ...(questionType && questionType !== 'all' ? { questionType } : {}),
+        ...(lesson ? { lesson } : {}),
+      });
       setModalOpen(false);
       navigate(`/quiz/${created.attemptId}`, { state: { initialAttempt: created } });
     } catch (err) {
@@ -168,7 +179,7 @@ export function HomePage() {
           <h2 id="subjects-heading" className="mb-3 text-base font-bold text-slate-900 sm:text-lg">
             Chọn môn học ôn tập
           </h2>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2">
             {SUBJECTS.map((subj) => {
               const qCount = counts[subj.id] ?? 0;
               const kCount = knowledgeCounts[subj.id] ?? 0;
@@ -178,7 +189,9 @@ export function HomePage() {
                   ? Globe2
                   : subj.id === 'hoa-hoc-12'
                     ? FlaskConical
-                    : BookOpen;
+                    : subj.id === 'sinh-hoc-12'
+                      ? Dna
+                      : BookOpen;
               const isReady = qCount > 0;
               return (
                 <article
@@ -237,7 +250,13 @@ export function HomePage() {
                     <div className="flex flex-wrap items-center gap-2">
                       {eCount > 0 && (
                         <Link
-                          to={subj.id === 'lich-su-12' ? '/history-essays' : '/essays'}
+                          to={
+                            subj.id === 'lich-su-12'
+                              ? '/history-essays'
+                              : subj.id === 'sinh-hoc-12'
+                                ? '/essays?subject=sinh-hoc-12'
+                                : '/essays'
+                          }
                           className="inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/70"
                         >
                           <ClipboardList className="h-3.5 w-3.5" />
@@ -313,8 +332,9 @@ export function HomePage() {
               Thành tích cá nhân gần đây
             </h2>
             {recentAttempts.length > 0 && (
-              <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
-                {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'] as const).map((key) => (
+              <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+                {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12'] as const).map(
+                  (key) => (
                   <button
                     key={key}
                     type="button"
@@ -403,6 +423,7 @@ export function HomePage() {
         subject={selectedSubject}
         approvedCount={counts[selectedSubject] ?? 0}
         typeCounts={subjectTypeCounts[selectedSubject]}
+        lessonCounts={subjectLessonCounts[selectedSubject]}
         essayCount={essayCounts[selectedSubject] ?? 0}
         scoringConfig={scoringConfig}
         creating={creating}

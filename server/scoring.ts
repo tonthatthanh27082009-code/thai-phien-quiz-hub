@@ -63,7 +63,7 @@ export function parseFlexibleNumber(raw: string): number | null {
     .replace(/,/g, '.')
     .replace(/−/g, '-');
   if (!cleaned) return null;
-  const match = cleaned.match(/^([+-]?\d+(?:\.\d+)?)(?:[a-zA-Z%°µμ/·()]*)$/);
+  const match = cleaned.match(/^([+-]?\d+(?:\.\d+)?)(?:[\p{L}%°µμ/·()]*)$/u);
   if (!match) return null;
   const num = Number.parseFloat(match[1]);
   return Number.isFinite(num) ? num : null;
@@ -349,6 +349,40 @@ export function sanitizeAndGradeEssayStep(
         isCorrect: o.isCorrect,
         explanation: o.explanation,
       })),
+      checkedAt: now,
+    };
+  }
+
+  if (step.type === 'self_check') {
+    if (typeof record.text !== 'string') return null;
+    const trimmed = record.text.trim().slice(0, 8000);
+    if (trimmed.length < 5) return null;
+    const allowedRubricIds = new Set(step.rubric.map((r) => r.id));
+    const rawChecked = Array.isArray(record.checkedCriterionIds) ? record.checkedCriterionIds : [];
+    const checkedCriterionIds = Array.from(
+      new Set(
+        rawChecked.filter(
+          (id): id is string => typeof id === 'string' && allowedRubricIds.has(id),
+        ),
+      ),
+    );
+    const maxSelfScore = round2(step.rubric.reduce((sum, r) => sum + r.points, 0));
+    const selfScore = round2(
+      step.rubric
+        .filter((r) => checkedCriterionIds.includes(r.id))
+        .reduce((sum, r) => sum + r.points, 0),
+    );
+    return {
+      stepId: step.id,
+      // Self-check essays are NEVER marked wrong by literal string matching;
+      // submitting a valid written response completes the step and unlocks rubric self-evaluation.
+      isCorrect: true,
+      userAnswer: { type: 'self_check', text: trimmed, checkedCriterionIds },
+      displayAnswer: step.displayAnswer,
+      explanationMd: step.explanationMd,
+      rubric: step.rubric,
+      selfScore,
+      maxSelfScore,
       checkedAt: now,
     };
   }

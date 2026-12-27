@@ -449,9 +449,12 @@ export interface PgQuizStoreOptions {
   seedPath: string;
   geoSeedPath?: string;
   chemSeedPath?: string;
+  bioSeedPath?: string;
   knowledgeSeedPath?: string;
   chemKnowledgeSeedPath?: string;
+  bioKnowledgeSeedPath?: string;
   chemEssaysSeedPath?: string;
+  bioEssaysSeedPath?: string;
   historyRecallSeedPath?: string;
   defaultAccessCode: string;
   defaultAdminPassword: string;
@@ -684,7 +687,7 @@ export class PgQuizStore implements QuizStoreLike {
           )
         ),
         subject TEXT NOT NULL CHECK (
-          subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'both', 'none')
+          subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12', 'both', 'none')
         ),
         title TEXT NOT NULL CHECK (char_length(title) BETWEEN 5 AND 150),
         content TEXT NOT NULL CHECK (char_length(content) BETWEEN 10 AND 3000),
@@ -713,7 +716,7 @@ export class PgQuizStore implements QuizStoreLike {
           priority IN ('normal', 'important', 'urgent')
         ),
         target TEXT NOT NULL DEFAULT 'all' CHECK (
-          target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12')
+          target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')
         ),
         status TEXT NOT NULL DEFAULT 'draft' CHECK (
           status IN ('draft', 'published')
@@ -734,7 +737,7 @@ export class PgQuizStore implements QuizStoreLike {
 
       CREATE TABLE IF NOT EXISTS player_subject_activity (
         player_id TEXT NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
-        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')),
+        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')),
         last_active_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         PRIMARY KEY (player_id, subject)
       );
@@ -760,7 +763,7 @@ export class PgQuizStore implements QuizStoreLike {
           WHERE conrelid = 'student_feedback'::regclass
             AND contype = 'c'
             AND pg_get_constraintdef(oid) LIKE '%subject%'
-            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%sinh-hoc-12%'
         LOOP
           EXECUTE format('ALTER TABLE student_feedback DROP CONSTRAINT %I', r.conname);
         END LOOP;
@@ -768,11 +771,11 @@ export class PgQuizStore implements QuizStoreLike {
           SELECT 1 FROM pg_constraint
           WHERE conrelid = 'student_feedback'::regclass
             AND contype = 'c'
-            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) LIKE '%sinh-hoc-12%'
         ) THEN
           ALTER TABLE student_feedback
             ADD CONSTRAINT student_feedback_subject_check
-            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'both', 'none'));
+            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12', 'both', 'none'));
         END IF;
 
         FOR r IN
@@ -780,7 +783,7 @@ export class PgQuizStore implements QuizStoreLike {
           WHERE conrelid = 'notifications'::regclass
             AND contype = 'c'
             AND pg_get_constraintdef(oid) LIKE '%target%'
-            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%sinh-hoc-12%'
         LOOP
           EXECUTE format('ALTER TABLE notifications DROP CONSTRAINT %I', r.conname);
         END LOOP;
@@ -788,11 +791,11 @@ export class PgQuizStore implements QuizStoreLike {
           SELECT 1 FROM pg_constraint
           WHERE conrelid = 'notifications'::regclass
             AND contype = 'c'
-            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) LIKE '%sinh-hoc-12%'
         ) THEN
           ALTER TABLE notifications
             ADD CONSTRAINT notifications_target_check
-            CHECK (target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'));
+            CHECK (target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12'));
         END IF;
 
         FOR r IN
@@ -800,7 +803,7 @@ export class PgQuizStore implements QuizStoreLike {
           WHERE conrelid = 'player_subject_activity'::regclass
             AND contype = 'c'
             AND pg_get_constraintdef(oid) LIKE '%subject%'
-            AND pg_get_constraintdef(oid) NOT LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) NOT LIKE '%sinh-hoc-12%'
         LOOP
           EXECUTE format('ALTER TABLE player_subject_activity DROP CONSTRAINT %I', r.conname);
         END LOOP;
@@ -808,11 +811,11 @@ export class PgQuizStore implements QuizStoreLike {
           SELECT 1 FROM pg_constraint
           WHERE conrelid = 'player_subject_activity'::regclass
             AND contype = 'c'
-            AND pg_get_constraintdef(oid) LIKE '%hoa-hoc-12%'
+            AND pg_get_constraintdef(oid) LIKE '%sinh-hoc-12%'
         ) THEN
           ALTER TABLE player_subject_activity
             ADD CONSTRAINT player_subject_activity_subject_check
-            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12'));
+            CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12'));
         END IF;
       END $$;
 
@@ -915,6 +918,19 @@ export class PgQuizStore implements QuizStoreLike {
       }
     }
 
+    const bioSeedPath =
+      this.options.bioSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-biology-questions.json');
+    const bioCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM questions WHERE subject = 'sinh-hoc-12'",
+    );
+    if (Number(bioCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(bioSeedPath)) {
+      const bioSeedData = JSON.parse(fs.readFileSync(bioSeedPath, 'utf8')) as Question[];
+      if (bioSeedData.length > 0) {
+        await this.bulkUpsertQuestions(bioSeedData);
+      }
+    }
+
     const knowledgeSeedPath =
       this.options.knowledgeSeedPath ??
       path.resolve(path.dirname(this.options.seedPath), 'seed-knowledge.json');
@@ -941,6 +957,19 @@ export class PgQuizStore implements QuizStoreLike {
       await this.seedKnowledgePayload(chemKnowledgePayload);
     }
 
+    const bioKnowledgeSeedPath =
+      this.options.bioKnowledgeSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-biology-knowledge.json');
+    const bioLessonCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM knowledge_lessons WHERE subject = 'sinh-hoc-12'",
+    );
+    if (Number(bioLessonCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(bioKnowledgeSeedPath)) {
+      const bioKnowledgePayload = JSON.parse(
+        fs.readFileSync(bioKnowledgeSeedPath, 'utf8'),
+      ) as KnowledgeSeedPayload;
+      await this.seedKnowledgePayload(bioKnowledgePayload);
+    }
+
     const chemEssaysSeedPath =
       this.options.chemEssaysSeedPath ??
       path.resolve(path.dirname(this.options.seedPath), 'seed-chemistry-essays.json');
@@ -954,6 +983,25 @@ export class PgQuizStore implements QuizStoreLike {
       if (essays.length > 0) {
         await this.withTransaction(async (client) => {
           for (const essay of essays) {
+            await this.upsertAdminEssayWithClient(client, essay);
+          }
+        });
+      }
+    }
+
+    const bioEssaysSeedPath =
+      this.options.bioEssaysSeedPath ??
+      path.resolve(path.dirname(this.options.seedPath), 'seed-biology-essays.json');
+    const bioEssayCount = await this.pool.query<{ total: string }>(
+      "SELECT COUNT(*) as total FROM chemistry_essays WHERE subject = 'sinh-hoc-12'",
+    );
+    if (Number(bioEssayCount.rows[0]?.total ?? 0) === 0 && fs.existsSync(bioEssaysSeedPath)) {
+      const bioEssays = JSON.parse(
+        fs.readFileSync(bioEssaysSeedPath, 'utf8'),
+      ) as AdminChemistryEssay[];
+      if (bioEssays.length > 0) {
+        await this.withTransaction(async (client) => {
+          for (const essay of bioEssays) {
             await this.upsertAdminEssayWithClient(client, essay);
           }
         });
@@ -1126,9 +1174,19 @@ export class PgQuizStore implements QuizStoreLike {
        WHERE is_deleted = 0 AND review_status = 'approved'
        GROUP BY subject`,
     );
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of res.rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = Number(r.total);
       }
     }
@@ -1250,6 +1308,10 @@ export class PgQuizStore implements QuizStoreLike {
       const baiMatch = lesson.match(/^hoa-bai-(\d+)$/);
       const code = baiMatch ? `B${baiMatch[1]}` : 'KH';
       prefix = `HH12-${code}-`;
+    } else if (subject === 'sinh-hoc-12') {
+      const baiMatch = lesson.match(/^sinh-bai-(\d+)$/);
+      const code = baiMatch ? `B${baiMatch[1].padStart(2, '0')}` : 'KH';
+      prefix = `SH12-${code}-`;
     } else {
       const slug = lesson
         .replace(/^dia-/, '')
@@ -1356,6 +1418,36 @@ export class PgQuizStore implements QuizStoreLike {
     });
   }
 
+  async bulkUpdateQuestionReviewStatus(
+    ids: string[],
+    reviewStatus: ReviewStatus,
+    reviewNote?: string | null,
+  ): Promise<{ updatedCount: number; updatedIds: string[] }> {
+    const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) return { updatedCount: 0, updatedIds: [] };
+    return this.withTransaction(async (client) => {
+      const now = new Date().toISOString();
+      const res =
+        reviewNote !== undefined
+          ? await client.query<{ id: string }>(
+              `UPDATE questions
+               SET review_status = $1, review_note = $2, updated_at = $3
+               WHERE id = ANY($4::text[]) AND is_deleted = 0
+               RETURNING id`,
+              [reviewStatus, reviewNote, now, uniqueIds],
+            )
+          : await client.query<{ id: string }>(
+              `UPDATE questions
+               SET review_status = $1, updated_at = $2
+               WHERE id = ANY($3::text[]) AND is_deleted = 0
+               RETURNING id`,
+              [reviewStatus, now, uniqueIds],
+            );
+      const updatedIds = res.rows.map((r) => r.id);
+      return { updatedCount: updatedIds.length, updatedIds };
+    });
+  }
+
   async softDeleteQuestion(id: string): Promise<boolean> {
     const res = await this.pool.query(
       'UPDATE questions SET is_deleted = 1, updated_at = $1 WHERE id = $2 AND is_deleted = 0',
@@ -1407,7 +1499,9 @@ export class PgQuizStore implements QuizStoreLike {
             ? 'Ngân hàng câu hỏi Địa lí 12 hiện chưa có dữ liệu chính thức. Vui lòng thêm hoặc nhập câu hỏi trong trang Quản trị.'
             : subject === 'hoa-hoc-12'
               ? 'Ngân hàng câu hỏi Hóa học 12 hiện chưa có dữ liệu phù hợp với bộ lọc đã chọn.'
-              : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
+              : subject === 'sinh-hoc-12'
+                ? 'Ngân hàng câu hỏi Sinh học 12 hiện chưa có dữ liệu phù hợp với bộ lọc đã chọn.'
+                : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
         );
       }
       if (pool.length < questionCount) {
@@ -2313,9 +2407,19 @@ export class PgQuizStore implements QuizStoreLike {
        WHERE is_published = 1 AND published_content_md IS NOT NULL
        GROUP BY subject`,
     );
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of res.rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = Number(r.total);
       }
     }
@@ -2361,7 +2465,7 @@ export class PgQuizStore implements QuizStoreLike {
     chapters: KnowledgeChapter[];
     lessons: AdminKnowledgeLesson[];
   }> {
-    const [chRes, lsRes, histCounts, geoCounts, chemCounts] = await Promise.all([
+    const [chRes, lsRes, histCounts, geoCounts, chemCounts, bioCounts] = await Promise.all([
       subject === 'all'
         ? this.pool.query<KnowledgeChapterRow>(
             'SELECT * FROM knowledge_chapters ORDER BY subject ASC, sort_order ASC, created_at ASC',
@@ -2386,12 +2490,14 @@ export class PgQuizStore implements QuizStoreLike {
       this.getLessonQuestionCounts('lich-su-12'),
       this.getLessonQuestionCounts('dia-ly-12'),
       this.getLessonQuestionCounts('hoa-hoc-12'),
+      this.getLessonQuestionCounts('sinh-hoc-12'),
     ]);
 
     const qCountsBySubject: Record<SubjectId, Record<string, LessonQuestionCounts>> = {
       'lich-su-12': histCounts,
       'dia-ly-12': geoCounts,
       'hoa-hoc-12': chemCounts,
+      'sinh-hoc-12': bioCounts,
     };
 
     return {
@@ -2407,15 +2513,17 @@ export class PgQuizStore implements QuizStoreLike {
     );
     const row = res.rows[0];
     if (!row) return null;
-    const [histCounts, geoCounts, chemCounts] = await Promise.all([
+    const [histCounts, geoCounts, chemCounts, bioCounts] = await Promise.all([
       this.getLessonQuestionCounts('lich-su-12'),
       this.getLessonQuestionCounts('dia-ly-12'),
       this.getLessonQuestionCounts('hoa-hoc-12'),
+      this.getLessonQuestionCounts('sinh-hoc-12'),
     ]);
     return this.mapRowToAdminLesson(row, {
       'lich-su-12': histCounts,
       'dia-ly-12': geoCounts,
       'hoa-hoc-12': chemCounts,
+      'sinh-hoc-12': bioCounts,
     });
   }
 
@@ -2428,7 +2536,13 @@ export class PgQuizStore implements QuizStoreLike {
   }): Promise<KnowledgeChapter> {
     const now = new Date().toISOString();
     const chapterPrefix =
-      input.subject === 'dia-ly-12' ? 'dl' : input.subject === 'hoa-hoc-12' ? 'hh' : 'ls';
+      input.subject === 'dia-ly-12'
+        ? 'dl'
+        : input.subject === 'hoa-hoc-12'
+          ? 'hh'
+          : input.subject === 'sinh-hoc-12'
+            ? 'sh'
+            : 'ls';
     const id =
       input.id?.trim() ||
       `ch-${chapterPrefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -2516,7 +2630,13 @@ export class PgQuizStore implements QuizStoreLike {
 
       const now = new Date().toISOString();
       const lessonPrefix =
-        input.subject === 'dia-ly-12' ? 'dl12' : input.subject === 'hoa-hoc-12' ? 'hh12' : 'ls12';
+        input.subject === 'dia-ly-12'
+          ? 'dl12'
+          : input.subject === 'hoa-hoc-12'
+            ? 'hh12'
+            : input.subject === 'sinh-hoc-12'
+              ? 'sh12'
+              : 'ls12';
       const newId =
         input.id?.trim() ||
         `${lessonPrefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -3080,7 +3200,7 @@ export class PgQuizStore implements QuizStoreLike {
        UNION
        SELECT subject
        FROM student_feedback
-       WHERE player_id = $1 AND subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')`,
+       WHERE player_id = $1 AND subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')`,
       [playerId],
     );
     const targets: NotificationTarget[] = ['all'];
@@ -3088,7 +3208,8 @@ export class PgQuizStore implements QuizStoreLike {
       if (
         row.subject === 'lich-su-12' ||
         row.subject === 'dia-ly-12' ||
-        row.subject === 'hoa-hoc-12'
+        row.subject === 'hoa-hoc-12' ||
+        row.subject === 'sinh-hoc-12'
       ) {
         if (!targets.includes(row.subject)) {
           targets.push(row.subject);
@@ -3442,9 +3563,19 @@ export class PgQuizStore implements QuizStoreLike {
        WHERE status = 'published'
        GROUP BY subject`,
     );
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of res.rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = Number(r.total);
       }
     }
@@ -3455,7 +3586,7 @@ export class PgQuizStore implements QuizStoreLike {
     playerId: string | null,
     filter: { subject?: SubjectId; lesson?: LessonId | 'all' } = {},
   ): Promise<ChemistryEssaySummary[]> {
-    const subject: SubjectId = 'hoa-hoc-12';
+    const subject: SubjectId = filter.subject === 'sinh-hoc-12' ? 'sinh-hoc-12' : 'hoa-hoc-12';
     const clauses = ["status = 'published'", 'subject = $1'];
     const params: string[] = [subject];
     if (filter.lesson && filter.lesson !== 'all') {
@@ -3473,8 +3604,8 @@ export class PgQuizStore implements QuizStoreLike {
         ? this.pool.query<PlayerEssayProgressRow>(
             `SELECT p.* FROM player_essay_progress p
              JOIN chemistry_essays e ON e.id = p.essay_id
-             WHERE p.player_id = $1 AND e.subject = 'hoa-hoc-12'`,
-            [playerId],
+             WHERE p.player_id = $1 AND e.subject = $2`,
+            [playerId, subject],
           )
         : Promise.resolve({ rows: [] as PlayerEssayProgressRow[] }),
     ]);
@@ -3506,7 +3637,7 @@ export class PgQuizStore implements QuizStoreLike {
     playerId: string | null,
   ): Promise<ChemistryEssayDetail | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3581,7 +3712,7 @@ export class PgQuizStore implements QuizStoreLike {
     | { status: 'not_found' | 'step_not_found' | 'invalid_answer' }
   > {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3606,7 +3737,8 @@ export class PgQuizStore implements QuizStoreLike {
     const stepResults: Record<string, EssayStepCheckResult> = existing
       ? JSON.parse(existing.step_results_json)
       : {};
-    const revealedSolution = existing ? Number(existing.revealed_solution) : 0;
+    const revealedSolution =
+      step.type === 'self_check' ? 1 : existing ? Number(existing.revealed_solution) : 0;
 
     stepAnswers[stepId] = result.userAnswer;
     stepResults[stepId] = result;
@@ -3657,7 +3789,7 @@ export class PgQuizStore implements QuizStoreLike {
     stepSolutions: Record<string, { displayAnswer: string; explanationMd: string }>;
   } | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12' AND status = 'published'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       [essayId],
     );
     const row = res.rows[0];
@@ -3701,7 +3833,7 @@ export class PgQuizStore implements QuizStoreLike {
       `DELETE FROM player_essay_progress
        WHERE player_id = $1
          AND essay_id = $2
-         AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject = 'hoa-hoc-12')`,
+         AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject IN ('hoa-hoc-12', 'sinh-hoc-12'))`,
       [playerId, essayId],
     );
     return (res.rowCount ?? 0) > 0;
@@ -3715,8 +3847,15 @@ export class PgQuizStore implements QuizStoreLike {
       search?: string;
     } = {},
   ): Promise<AdminChemistryEssay[]> {
-    const clauses: string[] = ["subject = 'hoa-hoc-12'"];
+    const clauses: string[] = [];
     const params: string[] = [];
+    if (filter.subject === 'all') {
+      clauses.push("subject IN ('hoa-hoc-12', 'sinh-hoc-12')");
+    } else if (filter.subject === 'sinh-hoc-12') {
+      clauses.push("subject = 'sinh-hoc-12'");
+    } else {
+      clauses.push("subject = 'hoa-hoc-12'");
+    }
     if (filter.lesson && filter.lesson !== 'all') {
       params.push(filter.lesson);
       clauses.push(`lesson = $${params.length}`);
@@ -3743,7 +3882,7 @@ export class PgQuizStore implements QuizStoreLike {
 
   async getAdminEssayById(id: string): Promise<AdminChemistryEssay | null> {
     const res = await this.pool.query<ChemistryEssayRow>(
-      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12'",
+      "SELECT * FROM chemistry_essays WHERE id = $1 AND subject IN ('hoa-hoc-12', 'sinh-hoc-12')",
       [id],
     );
     return res.rows[0] ? this.rowToAdminEssay(res.rows[0]) : null;
@@ -3753,16 +3892,18 @@ export class PgQuizStore implements QuizStoreLike {
     client: PoolClient,
     essay: AdminChemistryEssay,
   ): Promise<void> {
-    if (essay.subject !== 'hoa-hoc-12') {
-      throw new Error(`upsertAdminEssay only allows hoa-hoc-12, received ${essay.subject}`);
+    if (essay.subject !== 'hoa-hoc-12' && essay.subject !== 'sinh-hoc-12') {
+      throw new Error(
+        `upsertAdminEssay only allows hoa-hoc-12 or sinh-hoc-12, received ${essay.subject}`,
+      );
     }
     await client.query(
       `INSERT INTO chemistry_essays (
         id, subject, lesson, exam_ref, title, problem_md, media_json, steps_json,
         full_solution_md, difficulty, sort_order, status, created_at, updated_at
       ) VALUES (
-        $1, 'hoa-hoc-12', $2, $3, $4, $5, $6, $7,
-        $8, $9, $10, $11, $12::timestamptz, $13::timestamptz
+        $1, $2, $3, $4, $5, $6, $7, $8,
+        $9, $10, $11, $12, $13::timestamptz, $14::timestamptz
       )
       ON CONFLICT (id) DO UPDATE SET
         lesson = EXCLUDED.lesson,
@@ -3776,9 +3917,10 @@ export class PgQuizStore implements QuizStoreLike {
         sort_order = EXCLUDED.sort_order,
         status = EXCLUDED.status,
         updated_at = EXCLUDED.updated_at
-      WHERE chemistry_essays.subject = 'hoa-hoc-12'`,
+      WHERE chemistry_essays.subject = EXCLUDED.subject`,
       [
         essay.id,
+        essay.subject,
         essay.lesson,
         essay.examRef,
         essay.title,
@@ -3800,7 +3942,7 @@ export class PgQuizStore implements QuizStoreLike {
       await this.upsertAdminEssayWithClient(client, essay);
     });
     const saved = await this.getAdminEssayById(essay.id);
-    if (!saved) {
+    if (!saved || saved.subject !== essay.subject) {
       throw new Error(`ID "${essay.id}" belongs to another subject and cannot be overwritten.`);
     }
     return saved;
@@ -3808,7 +3950,7 @@ export class PgQuizStore implements QuizStoreLike {
 
   async deleteAdminEssay(id: string): Promise<boolean> {
     const res = await this.pool.query(
-      "DELETE FROM chemistry_essays WHERE id = $1 AND subject = 'hoa-hoc-12'",
+      "DELETE FROM chemistry_essays WHERE id = $1 AND subject IN ('hoa-hoc-12', 'sinh-hoc-12')",
       [id],
     );
     return (res.rowCount ?? 0) > 0;

@@ -7,6 +7,7 @@ import type {
   TfAnswer,
 } from '../shared/types.js';
 import {
+  BIOLOGY_STATIC_LESSON_IDS,
   buildNormalizedQuestion,
   CHEMISTRY_STATIC_LESSON_IDS,
   GEOGRAPHY_STATIC_LESSON_IDS,
@@ -276,6 +277,19 @@ function normalizeSubject(raw: unknown, fallback: SubjectId): SubjectId {
     return 'hoa-hoc-12';
   }
   if (
+    [
+      'sinh-hoc-12',
+      'sinh_hoc',
+      'sinh học',
+      'sinh học 12',
+      'sinh hoc',
+      'sinh hoc 12',
+      'sinh 12',
+    ].includes(val)
+  ) {
+    return 'sinh-hoc-12';
+  }
+  if (
     ['lich-su-12', 'lich_su', 'lịch sử', 'lịch sử 12', 'lich su', 'lich su 12'].includes(val)
   ) {
     return 'lich-su-12';
@@ -303,6 +317,13 @@ function normalizeLesson(raw: unknown, subject: SubjectId): string {
     const digit = val.match(/^(?:hoa[-\s]*)?b(?:ài|ai)?\s*(\d{1,2})$/);
     if (digit) return `hoa-bai-${digit[1]}`;
     return val || 'hoa-bai-1';
+  }
+  if (subject === 'sinh-hoc-12') {
+    if ((BIOLOGY_STATIC_LESSON_IDS as readonly string[]).includes(val)) return val;
+    if (/^sinh-bai-\d{1,2}$/.test(val)) return val;
+    const digit = val.match(/^(?:sinh[-\s]*)?b(?:ài|ai)?\s*(\d{1,2})$/);
+    if (digit) return `sinh-bai-${digit[1]}`;
+    return val || 'sinh-bai-1';
   }
 
   if ((GEOGRAPHY_STATIC_LESSON_IDS as readonly string[]).includes(val)) return val;

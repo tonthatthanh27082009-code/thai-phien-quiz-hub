@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Dna,
   Eye,
   FlaskConical,
   Lightbulb,
@@ -39,6 +40,8 @@ function buildInitialDrafts(essay: ChemistryEssayDetail): Record<string, EssaySt
     } else if (step.type === 'coefficients') {
       const slotCount = Math.max(1, step.equationSegments.length - 1);
       drafts[step.id] = { type: 'coefficients', values: Array.from({ length: slotCount }, () => '') };
+    } else if (step.type === 'self_check') {
+      drafts[step.id] = { type: 'self_check', text: '', checkedCriterionIds: [] };
     } else {
       drafts[step.id] = { type: 'multi_select', selectedIds: [] };
     }
@@ -100,9 +103,9 @@ export function EssayStepPage() {
     });
   }
 
-  async function handleCheckStep(step: ClientEssayStep) {
+  async function handleCheckStep(step: ClientEssayStep, overrideAnswer?: EssayStepAnswer) {
     if (!essay || checkingStepId) return;
-    const answer = drafts[step.id];
+    const answer = overrideAnswer ?? drafts[step.id];
     if (!answer) return;
 
     setCheckingStepId(step.id);
@@ -121,9 +124,18 @@ export function EssayStepPage() {
               completedSteps: res.completedSteps,
               totalSteps: res.totalSteps,
               isCompleted: res.isCompleted,
+              revealedSolution: step.type === 'self_check' ? true : prev.revealedSolution,
             }
           : prev,
       );
+      if (step.type === 'self_check' && !fullSolutionMd) {
+        try {
+          const revealed = await api.revealEssaySolution(essay.id);
+          setFullSolutionMd(revealed.fullSolutionMd);
+        } catch {
+          // Non-critical: student can still click reveal manually
+        }
+      }
     } catch (err) {
       setStepErrors((prev) => ({
         ...prev,
@@ -195,6 +207,8 @@ export function EssayStepPage() {
 
   const stepProgressPct =
     essay.totalSteps > 0 ? Math.round((essay.completedSteps / essay.totalSteps) * 100) : 0;
+  const isBiology = essay.subject === 'sinh-hoc-12';
+  const SubjectIcon = isBiology ? Dna : FlaskConical;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-14">
@@ -204,11 +218,11 @@ export function EssayStepPage() {
         {/* Top Breadcrumb & Actions */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <Link
-            to="/essays"
+            to={`/essays?subject=${essay.subject}`}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 sm:text-sm"
           >
             <ArrowLeft className="h-4 w-4" />
-            Danh sách Tự luận Hóa 12
+            Danh sách Tự luận {isBiology ? 'Sinh 12' : 'Hóa 12'}
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -250,7 +264,7 @@ export function EssayStepPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2.5 py-0.5 font-semibold text-accent">
-              <FlaskConical className="h-3.5 w-3.5" />
+              <SubjectIcon className="h-3.5 w-3.5" />
               {essay.examRef}
             </span>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
@@ -591,6 +605,107 @@ export function EssayStepPage() {
                       </div>
                     </div>
                   )}
+
+                  {step.type === 'self_check' && draft?.type === 'self_check' && (
+                    <div className="space-y-3">
+                      <textarea
+                        rows={6}
+                        value={draft.text}
+                        onChange={(e) =>
+                          updateDraft(step.id, {
+                            type: 'self_check',
+                            text: e.target.value,
+                            checkedCriterionIds: draft.checkedCriterionIds,
+                          })
+                        }
+                        placeholder={
+                          step.placeholder ??
+                          'Nhập câu trả lời tự luận của bạn (ít nhất 5 kí tự) rồi nhấn Đối chiếu đáp án & thang điểm...'
+                        }
+                        aria-label={step.title}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm leading-relaxed text-slate-900 focus:border-accent"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-slate-500">
+                          Hệ thống không chấm sai theo từng chữ — bài làm của bạn sẽ được lưu và mở
+                          thang điểm tự đối chiếu ngay sau khi nộp.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={checking || draft.text.trim().length < 5}
+                          onClick={() => void handleCheckStep(step)}
+                          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          {checking
+                            ? 'Đang lưu...'
+                            : res
+                              ? 'Lưu lại bài làm & tự chấm'
+                              : 'Đối chiếu đáp án & thang điểm'}
+                        </button>
+                      </div>
+
+                      {res?.rubric && res.rubric.length > 0 && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-xs font-bold uppercase tracking-wide text-emerald-900 sm:text-sm">
+                              Thang điểm tự đánh giá (tích vào các ý bạn đã nêu đúng)
+                            </h3>
+                            <span className="rounded-md bg-white px-2.5 py-1 text-xs font-bold text-emerald-800 ring-1 ring-emerald-200">
+                              Tự chấm: {res.selfScore ?? 0} / {res.maxSelfScore ?? 0} điểm
+                            </span>
+                          </div>
+                          <div className="mt-3 space-y-2">
+                            {res.rubric.map((crit) => {
+                              const checked = draft.checkedCriterionIds.includes(crit.id);
+                              return (
+                                <button
+                                  key={crit.id}
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={checked}
+                                  disabled={checking}
+                                  onClick={() => {
+                                    const nextIds = checked
+                                      ? draft.checkedCriterionIds.filter((cid) => cid !== crit.id)
+                                      : [...draft.checkedCriterionIds, crit.id];
+                                    const nextAnswer: EssayStepAnswer = {
+                                      type: 'self_check',
+                                      text: draft.text,
+                                      checkedCriterionIds: nextIds,
+                                    };
+                                    updateDraft(step.id, nextAnswer);
+                                    void handleCheckStep(step, nextAnswer);
+                                  }}
+                                  className={`flex w-full items-start gap-2.5 rounded-lg border px-3 py-2 text-left text-xs transition sm:text-sm ${
+                                    checked
+                                      ? 'border-emerald-400 bg-white text-slate-900'
+                                      : 'border-emerald-200/80 bg-white/70 text-slate-700 hover:bg-white'
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                      checked
+                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                        : 'border-slate-300 bg-white text-transparent'
+                                    }`}
+                                  >
+                                    <Check className="h-3 w-3" strokeWidth={3} />
+                                  </span>
+                                  <span className="flex-1">
+                                    <ChemText text={crit.label} />
+                                  </span>
+                                  <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                                    +{crit.points}đ
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {stepErr && (
@@ -611,7 +726,11 @@ export function EssayStepPage() {
                       {res.isCorrect ? (
                         <>
                           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                          <span>Chính xác!</span>
+                          <span>
+                            {step.type === 'self_check'
+                              ? 'Đã lưu bài làm tự luận! Hãy đối chiếu với đáp án chi tiết bên dưới.'
+                              : 'Chính xác!'}
+                          </span>
                         </>
                       ) : (
                         <>

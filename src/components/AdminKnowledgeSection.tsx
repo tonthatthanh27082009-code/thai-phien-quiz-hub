@@ -70,10 +70,12 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
     'lich-su-12': number;
     'dia-ly-12': number;
     'hoa-hoc-12': number;
+    'sinh-hoc-12': number;
   }>({
     'lich-su-12': 0,
     'dia-ly-12': 0,
     'hoa-hoc-12': 0,
+    'sinh-hoc-12': 0,
   });
   const [loading, setLoading] = useState(false);
 
@@ -439,10 +441,10 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs font-semibold text-slate-500">Môn học:</span>
-          {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'all'] as const).map((subj) => {
+          {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12', 'all'] as const).map((subj) => {
             const label =
               subj === 'all'
-                ? `Tất cả (${publishedCounts['lich-su-12'] + publishedCounts['dia-ly-12'] + (publishedCounts['hoa-hoc-12'] ?? 0)} công khai)`
+                ? `Tất cả (${publishedCounts['lich-su-12'] + publishedCounts['dia-ly-12'] + (publishedCounts['hoa-hoc-12'] ?? 0) + (publishedCounts['sinh-hoc-12'] ?? 0)} công khai)`
                 : `${SUBJECT_MAP[subj].name} (${publishedCounts[subj] ?? 0} công khai)`;
             return (
               <button
@@ -764,6 +766,7 @@ export function AdminKnowledgeSection({ onNotice, onError }: AdminKnowledgeSecti
                   <option value="lich-su-12">Lịch sử 12</option>
                   <option value="dia-ly-12">Địa lí 12</option>
                   <option value="hoa-hoc-12">Hóa học 12</option>
+                  <option value="sinh-hoc-12">Sinh học 12</option>
                 </select>
               </div>
               <div>

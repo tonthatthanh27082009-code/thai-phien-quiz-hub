@@ -54,9 +54,20 @@ import { AdminKnowledgeSection } from '../components/AdminKnowledgeSection';
 import { AdminNotificationsSection } from '../components/AdminNotificationsSection';
 import { ChemText, formatCalculationDisplay } from '../components/ChemTextRenderer';
 import { ImportQuestionsModal } from '../components/ImportQuestionsModal';
+import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { QuestionFormModal } from '../components/QuestionFormModal';
 import { api, ApiError, type BankStats } from '../lib/api';
 import { formatDateTime, formatDuration, formatScore } from '../lib/format';
+
+function hasMarkdownTable(text: string): boolean {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    if (lines[i].includes('|') && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1].trim())) {
+      return true;
+    }
+  }
+  return false;
+}
 
 const MCQ_KEYS: McqOptionKey[] = ['A', 'B', 'C', 'D'];
 const STMT_KEYS: StatementKey[] = ['a', 'b', 'c', 'd'];
@@ -109,6 +120,8 @@ export function AdminPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bankPage, setBankPage] = useState(1);
+  const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+  const [bulkReviewing, setBulkReviewing] = useState(false);
 
   // Leaderboard management state
   const [lbSubjectFilter, setLbSubjectFilter] = useState<SubjectId | 'all'>('all');
@@ -156,6 +169,7 @@ export function AdminPage() {
       });
       setQuestions(res.questions);
       setBankPage(1);
+      setSelectedQuestionIds([]);
       setStats(res.stats);
       setUsage(res.usage);
     } catch (err) {
@@ -307,6 +321,40 @@ export function AdminPage() {
       await loadQuestions();
     } catch (err) {
       setErrorMsg(err instanceof ApiError ? err.message : 'Không thể ẩn câu hỏi.');
+    }
+  }
+
+  function toggleSelectQuestion(id: string) {
+    setSelectedQuestionIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }
+
+  async function handleBulkReview(nextStatus: ReviewStatus) {
+    if (selectedQuestionIds.length === 0 || bulkReviewing) return;
+    setBulkReviewing(true);
+    setErrorMsg(null);
+    setNotice(null);
+    try {
+      const res = await api.bulkReviewQuestions(
+        {
+          ids: selectedQuestionIds,
+          reviewStatus: nextStatus,
+          ...(nextStatus === 'approved' ? { reviewNote: null } : {}),
+        },
+        subjectFilter,
+      );
+      setNotice(
+        nextStatus === 'approved'
+          ? `Đã duyệt hàng loạt ${res.updatedCount} câu hỏi vào ngân hàng chính thức.`
+          : `Đã chuyển hàng loạt ${res.updatedCount} câu hỏi sang trạng thái Cần kiểm tra (tạm ẩn).`,
+      );
+      setSelectedQuestionIds([]);
+      await loadQuestions();
+    } catch (err) {
+      setErrorMsg(err instanceof ApiError ? err.message : 'Cập nhật hàng loạt thất bại.');
+    } finally {
+      setBulkReviewing(false);
     }
   }
 
@@ -537,7 +585,7 @@ export function AdminPage() {
               }`}
             >
               <ClipboardList className="h-4 w-4" />
-              Tự luận Hóa 12
+              Tự luận (Hóa &amp; Sinh)
             </button>
             <button
               type="button"
@@ -696,35 +744,38 @@ export function AdminPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-xs font-semibold text-slate-500">Môn học:</span>
-                {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'all'] as const).map((subj) => {
-                  const countLabel =
-                    subj === 'all'
-                      ? stats
-                        ? stats.subjectCounts['lich-su-12'] +
-                          stats.subjectCounts['dia-ly-12'] +
-                          (stats.subjectCounts['hoa-hoc-12'] ?? 0)
-                        : ''
-                      : stats
-                        ? (stats.subjectCounts[subj] ?? 0)
-                        : '';
-                  return (
-                    <button
-                      key={subj}
-                      type="button"
-                      onClick={() => handleChangeSubjectFilter(subj)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold sm:text-sm ${
-                        subjectFilter === subj
-                          ? 'bg-slate-900 text-white'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      {subj === 'all' ? 'Tất cả môn' : SUBJECT_MAP[subj].name}
-                      {countLabel !== '' && (
-                        <span className="ml-1.5 opacity-80">({countLabel})</span>
-                      )}
-                    </button>
-                  );
-                })}
+                {(['lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12', 'all'] as const).map(
+                  (subj) => {
+                    const countLabel =
+                      subj === 'all'
+                        ? stats
+                          ? stats.subjectCounts['lich-su-12'] +
+                            stats.subjectCounts['dia-ly-12'] +
+                            (stats.subjectCounts['hoa-hoc-12'] ?? 0) +
+                            (stats.subjectCounts['sinh-hoc-12'] ?? 0)
+                          : ''
+                        : stats
+                          ? (stats.subjectCounts[subj] ?? 0)
+                          : '';
+                    return (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => handleChangeSubjectFilter(subj)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold sm:text-sm ${
+                          subjectFilter === subj
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        }`}
+                      >
+                        {subj === 'all' ? 'Tất cả môn' : SUBJECT_MAP[subj].name}
+                        {countLabel !== '' && (
+                          <span className="ml-1.5 opacity-80">({countLabel})</span>
+                        )}
+                      </button>
+                    );
+                  },
+                )}
               </div>
               <span className="text-xs text-slate-500">
                 Ngân hàng từng môn độc lập, không trộn câu hỏi.
@@ -916,20 +967,86 @@ export function AdminPage() {
               </div>
 
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                <span>
-                  Đang hiển thị <strong>{questions.length}</strong> câu hỏi
-                  {questions.length > BANK_PAGE_SIZE && (
-                    <>
-                      {' '}
-                      (trang{' '}
-                      <strong>
-                        {Math.min(bankPage, Math.ceil(questions.length / BANK_PAGE_SIZE))}/
-                        {Math.ceil(questions.length / BANK_PAGE_SIZE)}
-                      </strong>
-                      )
-                    </>
-                  )}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    Đang hiển thị <strong>{questions.length}</strong> câu hỏi
+                    {questions.length > BANK_PAGE_SIZE && (
+                      <>
+                        {' '}
+                        (trang{' '}
+                        <strong>
+                          {Math.min(bankPage, Math.ceil(questions.length / BANK_PAGE_SIZE))}/
+                          {Math.ceil(questions.length / BANK_PAGE_SIZE)}
+                        </strong>
+                        )
+                      </>
+                    )}
+                  </span>
+                  {questions.length > 0 && (() => {
+                    const safePage = Math.min(
+                      bankPage,
+                      Math.max(1, Math.ceil(questions.length / BANK_PAGE_SIZE)),
+                    );
+                    const pageItems = questions.slice(
+                      (safePage - 1) * BANK_PAGE_SIZE,
+                      safePage * BANK_PAGE_SIZE,
+                    );
+                    const pageIds = pageItems.map((item) => item.id);
+                    const allPageSelected =
+                      pageIds.length > 0 &&
+                      pageIds.every((id) => selectedQuestionIds.includes(id));
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (allPageSelected) {
+                              setSelectedQuestionIds((prev) =>
+                                prev.filter((id) => !pageIds.includes(id)),
+                              );
+                            } else {
+                              setSelectedQuestionIds((prev) =>
+                                Array.from(new Set([...prev, ...pageIds])),
+                              );
+                            }
+                          }}
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {allPageSelected ? 'Bỏ chọn trang này' : `Chọn trang này (${pageIds.length})`}
+                        </button>
+                        {selectedQuestionIds.length > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={bulkReviewing}
+                              onClick={() => void handleBulkReview('approved')}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Duyệt hàng loạt ({selectedQuestionIds.length})
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkReviewing}
+                              onClick={() => void handleBulkReview('needs_review')}
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              <EyeOff className="h-3.5 w-3.5" />
+                              Ẩn hàng loạt ({selectedQuestionIds.length})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSelectedQuestionIds([])}
+                              className="rounded-md px-2 py-1 text-xs text-slate-500 hover:text-slate-900"
+                            >
+                              Hủy chọn
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
                 <select
                   aria-label="Lọc theo nguồn"
                   value={sourceFilter}
@@ -980,6 +1097,13 @@ export function AdminPage() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <input
+                          type="checkbox"
+                          aria-label={`Chọn câu hỏi ${q.id}`}
+                          checked={selectedQuestionIds.includes(q.id)}
+                          onChange={() => toggleSelectQuestion(q.id)}
+                          className="h-4 w-4 rounded border-slate-300 accent-accent"
+                        />
                         <span className="font-mono font-bold text-slate-900">{q.id}</span>
                         <span className="rounded bg-blue-50 px-2 py-0.5 font-semibold text-accent">
                           {SUBJECT_MAP[q.subject]?.shortName ?? q.subject}
@@ -1079,11 +1203,16 @@ export function AdminPage() {
                       <ChemText text={q.questionText} />
                     </p>
 
-                    {q.passage && (
-                      <blockquote className="mt-2 rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-                        <ChemText text={q.passage} />
-                      </blockquote>
-                    )}
+                    {q.passage &&
+                      (hasMarkdownTable(q.passage) ? (
+                        <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 text-xs">
+                          <MarkdownRenderer content={q.passage} />
+                        </div>
+                      ) : (
+                        <blockquote className="mt-2 rounded-lg border-l-4 border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                          <ChemText text={q.passage} />
+                        </blockquote>
+                      ))}
 
                     {q.media && q.media.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-2">
@@ -1269,7 +1398,8 @@ export function AdminPage() {
                 </div>
 
                 <div className="inline-flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
-                  {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12'] as const).map((subj) => (
+                  {(['all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12'] as const).map(
+                    (subj) => (
                     <button
                       key={subj}
                       type="button"

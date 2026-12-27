@@ -116,6 +116,7 @@ export interface MyAttemptsResponse {
   approvedQuestionCount: number;
   subjectCounts: SubjectCounts;
   subjectTypeCounts?: Record<SubjectId, LessonQuestionCounts>;
+  subjectLessonCounts?: Record<SubjectId, Record<string, LessonQuestionCounts>>;
   scoringConfig: ScoringConfig;
 }
 
@@ -298,6 +299,20 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+
+  bulkReviewQuestions: (
+    payload: { ids: string[]; reviewStatus: ReviewStatus; reviewNote?: string | null },
+    subject: SubjectId | 'all' = 'all',
+  ) =>
+    requestJson<{
+      ok: true;
+      updatedCount: number;
+      updatedIds: string[];
+      stats: BankStats;
+    }>(`/api/admin/questions/bulk-review?subject=${encodeURIComponent(subject)}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   deleteQuestion: (id: string) =>
     requestJson<{ ok: true; stats: BankStats }>(

@@ -37,6 +37,7 @@ function getDefaultLessonForSubject(subj: SubjectId): LessonId {
   if (list[0]) return list[0].id;
   if (subj === 'dia-ly-12') return 'dia-lao-dong';
   if (subj === 'hoa-hoc-12') return 'hoa-bai-1';
+  if (subj === 'sinh-hoc-12') return 'sinh-bai-1';
   return 'bai-7';
 }
 
@@ -357,7 +358,9 @@ export function QuestionFormModal({
                     ? 'VD: DL12-TN-001'
                     : subject === 'hoa-hoc-12'
                       ? 'VD: HH12-B1-001'
-                      : 'VD: LS12-B10-021'
+                      : subject === 'sinh-hoc-12'
+                        ? 'VD: SH12-B01-001'
+                        : 'VD: LS12-B10-021'
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
               />
@@ -448,7 +451,9 @@ export function QuestionFormModal({
                   ? 'VD: Đề cương Địa lý 12 THPT Thái Phiên hoặc SGK Địa lí 12'
                   : subject === 'hoa-hoc-12'
                     ? 'VD: Đề MH CK1 Hóa 12 – Đề 1 – Phần I – Câu 1'
-                    : 'VD: Đề cương Lịch sử 12 THPT Thái Phiên hoặc SGK KNTT Bài 10'
+                    : subject === 'sinh-hoc-12'
+                      ? 'VD: Đề cương HKI Sinh 12 (2026–2027) – Bài 1, Phần I, Câu 1'
+                      : 'VD: Đề cương Lịch sử 12 THPT Thái Phiên hoặc SGK KNTT Bài 10'
               }
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
@@ -479,6 +484,28 @@ export function QuestionFormModal({
               className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
+
+          {editingQuestion?.media && editingQuestion.media.length > 0 && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-semibold text-slate-700">
+                Hình ảnh / sơ đồ đính kèm ({editingQuestion.media.length})
+              </p>
+              <div className="mt-2 flex flex-wrap gap-3">
+                {editingQuestion.media.map((m, idx) => (
+                  <figure key={idx} className="max-w-xs space-y-1">
+                    <img
+                      src={m.url}
+                      alt={m.alt}
+                      className="max-h-40 rounded-lg border border-slate-200 bg-white p-1"
+                    />
+                    {m.caption && (
+                      <figcaption className="text-[11px] text-slate-500">{m.caption}</figcaption>
+                    )}
+                  </figure>
+                ))}
+              </div>
+            </div>
+          )}
 
           {questionType === 'mcq' && (
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5">

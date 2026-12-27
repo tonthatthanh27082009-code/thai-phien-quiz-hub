@@ -417,6 +417,16 @@ export function toClientEssayStep(step: EssayStep): ClientEssayStep {
       formulaHint: step.formulaHint,
     };
   }
+  if (step.type === 'self_check') {
+    return {
+      id: step.id,
+      title: step.title,
+      promptMd: step.promptMd,
+      type: 'self_check',
+      placeholder: step.placeholder,
+      formulaHint: step.formulaHint,
+    };
+  }
   return {
     id: step.id,
     title: step.title,
@@ -505,9 +515,12 @@ export interface QuizStoreOptions {
   seedPath: string;
   geoSeedPath?: string;
   chemSeedPath?: string;
+  bioSeedPath?: string;
   knowledgeSeedPath?: string;
   chemKnowledgeSeedPath?: string;
+  bioKnowledgeSeedPath?: string;
   chemEssaysSeedPath?: string;
+  bioEssaysSeedPath?: string;
   historyRecallSeedPath?: string;
   defaultAccessCode: string;
   defaultAdminPassword: string;
@@ -746,7 +759,7 @@ export class QuizStore {
           )
         ),
         subject TEXT NOT NULL CHECK (
-          subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'both', 'none')
+          subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12', 'both', 'none')
         ),
         title TEXT NOT NULL CHECK (length(title) BETWEEN 5 AND 150),
         content TEXT NOT NULL CHECK (length(content) BETWEEN 10 AND 3000),
@@ -776,7 +789,7 @@ export class QuizStore {
           priority IN ('normal', 'important', 'urgent')
         ),
         target TEXT NOT NULL DEFAULT 'all' CHECK (
-          target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12')
+          target IN ('all', 'lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')
         ),
         status TEXT NOT NULL DEFAULT 'draft' CHECK (
           status IN ('draft', 'published')
@@ -799,7 +812,7 @@ export class QuizStore {
 
       CREATE TABLE IF NOT EXISTS player_subject_activity (
         player_id TEXT NOT NULL,
-        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')),
+        subject TEXT NOT NULL CHECK (subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')),
         last_active_at TEXT NOT NULL,
         PRIMARY KEY (player_id, subject),
         FOREIGN KEY (player_id) REFERENCES players(player_id) ON DELETE CASCADE
@@ -905,6 +918,18 @@ export class QuizStore {
       }
     }
 
+    const bioSeedPath =
+      options.bioSeedPath ?? path.resolve(path.dirname(options.seedPath), 'seed-biology-questions.json');
+    const bioCountRow = this.db
+      .prepare("SELECT COUNT(*) as total FROM questions WHERE subject = 'sinh-hoc-12'")
+      .get() as { total: number };
+    if (bioCountRow.total === 0 && fs.existsSync(bioSeedPath)) {
+      const bioSeedData = JSON.parse(fs.readFileSync(bioSeedPath, 'utf8')) as Question[];
+      if (bioSeedData.length > 0) {
+        this.bulkUpsertQuestions(bioSeedData);
+      }
+    }
+
     const knowledgeSeedPath =
       options.knowledgeSeedPath ?? path.resolve(path.dirname(options.seedPath), 'seed-knowledge.json');
     const lessonCountRow = this.db
@@ -930,6 +955,19 @@ export class QuizStore {
       this.seedKnowledgePayload(chemKnowledgePayload);
     }
 
+    const bioKnowledgeSeedPath =
+      options.bioKnowledgeSeedPath ??
+      path.resolve(path.dirname(options.seedPath), 'seed-biology-knowledge.json');
+    const bioLessonCountRow = this.db
+      .prepare("SELECT COUNT(*) as total FROM knowledge_lessons WHERE subject = 'sinh-hoc-12'")
+      .get() as { total: number };
+    if (bioLessonCountRow.total === 0 && fs.existsSync(bioKnowledgeSeedPath)) {
+      const bioKnowledgePayload = JSON.parse(
+        fs.readFileSync(bioKnowledgeSeedPath, 'utf8'),
+      ) as KnowledgeSeedPayload;
+      this.seedKnowledgePayload(bioKnowledgePayload);
+    }
+
     const chemEssaysSeedPath =
       options.chemEssaysSeedPath ??
       path.resolve(path.dirname(options.seedPath), 'seed-chemistry-essays.json');
@@ -943,6 +981,25 @@ export class QuizStore {
       if (essays.length > 0) {
         this.withTransaction(() => {
           for (const essay of essays) {
+            this.upsertAdminEssay(essay);
+          }
+        });
+      }
+    }
+
+    const bioEssaysSeedPath =
+      options.bioEssaysSeedPath ??
+      path.resolve(path.dirname(options.seedPath), 'seed-biology-essays.json');
+    const bioEssayCountRow = this.db
+      .prepare("SELECT COUNT(*) as total FROM chemistry_essays WHERE subject = 'sinh-hoc-12'")
+      .get() as { total: number };
+    if (bioEssayCountRow.total === 0 && fs.existsSync(bioEssaysSeedPath)) {
+      const bioEssays = JSON.parse(
+        fs.readFileSync(bioEssaysSeedPath, 'utf8'),
+      ) as AdminChemistryEssay[];
+      if (bioEssays.length > 0) {
+        this.withTransaction(() => {
+          for (const essay of bioEssays) {
             this.upsertAdminEssay(essay);
           }
         });
@@ -1113,9 +1170,19 @@ export class QuizStore {
          GROUP BY subject`,
       )
       .all() as Array<{ subject: string; total: number }>;
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = r.total;
       }
     }
@@ -1233,6 +1300,10 @@ export class QuizStore {
       const baiMatch = lesson.match(/^hoa-bai-(\d+)$/);
       const code = baiMatch ? `B${baiMatch[1]}` : 'KH';
       prefix = `HH12-${code}`;
+    } else if (subject === 'sinh-hoc-12') {
+      const baiMatch = lesson.match(/^sinh-bai-(\d+)$/);
+      const code = baiMatch ? `B${baiMatch[1].padStart(2, '0')}` : 'KH';
+      prefix = `SH12-${code}`;
     } else {
       const diaMap: Record<string, string> = {
         'dia-tu-nhien': 'TN',
@@ -1327,6 +1398,35 @@ export class QuizStore {
     });
   }
 
+  bulkUpdateQuestionReviewStatus(
+    ids: string[],
+    reviewStatus: ReviewStatus,
+    reviewNote?: string | null,
+  ): { updatedCount: number; updatedIds: string[] } {
+    const uniqueIds = Array.from(new Set(ids.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueIds.length === 0) return { updatedCount: 0, updatedIds: [] };
+    return this.withTransaction(() => {
+      const now = new Date().toISOString();
+      const updatedIds: string[] = [];
+      const stmt =
+        reviewNote !== undefined
+          ? this.db.prepare(
+              'UPDATE questions SET review_status = ?, review_note = ?, updated_at = ? WHERE id = ? AND is_deleted = 0',
+            )
+          : this.db.prepare(
+              'UPDATE questions SET review_status = ?, updated_at = ? WHERE id = ? AND is_deleted = 0',
+            );
+      for (const id of uniqueIds) {
+        const res =
+          reviewNote !== undefined
+            ? stmt.run(reviewStatus, reviewNote, now, id)
+            : stmt.run(reviewStatus, now, id);
+        if (Number(res.changes) > 0) updatedIds.push(id);
+      }
+      return { updatedCount: updatedIds.length, updatedIds };
+    });
+  }
+
   softDeleteQuestion(id: string): boolean {
     const res = this.db
       .prepare('UPDATE questions SET is_deleted = 1, updated_at = ? WHERE id = ? AND is_deleted = 0')
@@ -1365,7 +1465,9 @@ export class QuizStore {
             ? 'Ngân hàng câu hỏi Địa lí 12 hiện chưa có dữ liệu chính thức. Vui lòng thêm hoặc nhập câu hỏi trong trang Quản trị.'
             : subject === 'hoa-hoc-12'
               ? 'Ngân hàng câu hỏi Hóa học 12 hiện chưa có dữ liệu phù hợp với bộ lọc đã chọn.'
-              : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
+              : subject === 'sinh-hoc-12'
+                ? 'Ngân hàng câu hỏi Sinh học 12 hiện chưa có dữ liệu phù hợp với bộ lọc đã chọn.'
+                : 'Ngân hàng câu hỏi hiện chưa có dữ liệu để tạo phiên luyện tập.',
         );
       }
       if (pool.length < questionCount) {
@@ -2221,9 +2323,19 @@ export class QuizStore {
          GROUP BY subject`,
       )
       .all() as Array<{ subject: string; total: number }>;
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = r.total;
       }
     }
@@ -2302,6 +2414,7 @@ export class QuizStore {
       'lich-su-12': this.getLessonQuestionCounts('lich-su-12'),
       'dia-ly-12': this.getLessonQuestionCounts('dia-ly-12'),
       'hoa-hoc-12': this.getLessonQuestionCounts('hoa-hoc-12'),
+      'sinh-hoc-12': this.getLessonQuestionCounts('sinh-hoc-12'),
     };
 
     return {
@@ -2319,6 +2432,7 @@ export class QuizStore {
       'lich-su-12': this.getLessonQuestionCounts('lich-su-12'),
       'dia-ly-12': this.getLessonQuestionCounts('dia-ly-12'),
       'hoa-hoc-12': this.getLessonQuestionCounts('hoa-hoc-12'),
+      'sinh-hoc-12': this.getLessonQuestionCounts('sinh-hoc-12'),
     };
     return this.mapRowToAdminLesson(row, qCountsBySubject);
   }
@@ -2332,7 +2446,13 @@ export class QuizStore {
   }): KnowledgeChapter {
     const now = new Date().toISOString();
     const chapterPrefix =
-      input.subject === 'dia-ly-12' ? 'dl' : input.subject === 'hoa-hoc-12' ? 'hh' : 'ls';
+      input.subject === 'dia-ly-12'
+        ? 'dl'
+        : input.subject === 'hoa-hoc-12'
+          ? 'hh'
+          : input.subject === 'sinh-hoc-12'
+            ? 'sh'
+            : 'ls';
     const id = input.id?.trim() || `ch-${chapterPrefix}-${crypto.randomUUID().slice(0, 8)}`;
     const maxOrder = this.db
       .prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM knowledge_chapters WHERE subject = ?')
@@ -2417,7 +2537,13 @@ export class QuizStore {
 
       const now = new Date().toISOString();
       const lessonPrefix =
-        input.subject === 'dia-ly-12' ? 'dl12' : input.subject === 'hoa-hoc-12' ? 'hh12' : 'ls12';
+        input.subject === 'dia-ly-12'
+          ? 'dl12'
+          : input.subject === 'hoa-hoc-12'
+            ? 'hh12'
+            : input.subject === 'sinh-hoc-12'
+              ? 'sh12'
+              : 'ls12';
       const id =
         input.id?.trim() ||
         `${lessonPrefix}-${crypto.randomUUID().slice(0, 8)}`;
@@ -3029,7 +3155,7 @@ export class QuizStore {
          UNION
          SELECT subject
          FROM student_feedback
-         WHERE player_id = ? AND subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12')`,
+         WHERE player_id = ? AND subject IN ('lich-su-12', 'dia-ly-12', 'hoa-hoc-12', 'sinh-hoc-12')`,
       )
       .all(playerId, playerId, playerId, playerId, playerId) as Array<{ subject: string }>;
 
@@ -3038,7 +3164,8 @@ export class QuizStore {
       if (
         row.subject === 'lich-su-12' ||
         row.subject === 'dia-ly-12' ||
-        row.subject === 'hoa-hoc-12'
+        row.subject === 'hoa-hoc-12' ||
+        row.subject === 'sinh-hoc-12'
       ) {
         if (!targets.includes(row.subject)) {
           targets.push(row.subject);
@@ -3406,9 +3533,19 @@ export class QuizStore {
          GROUP BY subject`,
       )
       .all() as Array<{ subject: string; total: number }>;
-    const counts: SubjectCounts = { 'lich-su-12': 0, 'dia-ly-12': 0, 'hoa-hoc-12': 0 };
+    const counts: SubjectCounts = {
+      'lich-su-12': 0,
+      'dia-ly-12': 0,
+      'hoa-hoc-12': 0,
+      'sinh-hoc-12': 0,
+    };
     for (const r of rows) {
-      if (r.subject === 'lich-su-12' || r.subject === 'dia-ly-12' || r.subject === 'hoa-hoc-12') {
+      if (
+        r.subject === 'lich-su-12' ||
+        r.subject === 'dia-ly-12' ||
+        r.subject === 'hoa-hoc-12' ||
+        r.subject === 'sinh-hoc-12'
+      ) {
         counts[r.subject] = r.total;
       }
     }
@@ -3419,7 +3556,7 @@ export class QuizStore {
     playerId: string | null,
     filter: { subject?: SubjectId; lesson?: LessonId | 'all' } = {},
   ): ChemistryEssaySummary[] {
-    const subject: SubjectId = 'hoa-hoc-12';
+    const subject: SubjectId = filter.subject === 'sinh-hoc-12' ? 'sinh-hoc-12' : 'hoa-hoc-12';
     const clauses = ["status = 'published'", 'subject = ?'];
     const params: string[] = [subject];
     if (filter.lesson && filter.lesson !== 'all') {
@@ -3440,9 +3577,9 @@ export class QuizStore {
         .prepare(
           `SELECT p.* FROM player_essay_progress p
            JOIN chemistry_essays e ON e.id = p.essay_id
-           WHERE p.player_id = ? AND e.subject = 'hoa-hoc-12'`,
+           WHERE p.player_id = ? AND e.subject = ?`,
         )
-        .all(playerId) as unknown as PlayerEssayProgressRow[];
+        .all(playerId, subject) as unknown as PlayerEssayProgressRow[];
       for (const p of progRows) progMap.set(p.essay_id, p);
     }
 
@@ -3468,7 +3605,7 @@ export class QuizStore {
   getStudentEssayDetail(essayId: string, playerId: string | null): ChemistryEssayDetail | null {
     const row = this.db
       .prepare(
-        "SELECT * FROM chemistry_essays WHERE id = ? AND subject = 'hoa-hoc-12' AND status = 'published'",
+        "SELECT * FROM chemistry_essays WHERE id = ? AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       )
       .get(essayId) as unknown as ChemistryEssayRow | undefined;
     if (!row) return null;
@@ -3538,7 +3675,7 @@ export class QuizStore {
     | { status: 'not_found' | 'step_not_found' | 'invalid_answer' } {
     const row = this.db
       .prepare(
-        "SELECT * FROM chemistry_essays WHERE id = ? AND subject = 'hoa-hoc-12' AND status = 'published'",
+        "SELECT * FROM chemistry_essays WHERE id = ? AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       )
       .get(essayId) as unknown as ChemistryEssayRow | undefined;
     if (!row) return { status: 'not_found' };
@@ -3560,7 +3697,8 @@ export class QuizStore {
     const stepResults: Record<string, EssayStepCheckResult> = existing
       ? JSON.parse(existing.step_results_json)
       : {};
-    const revealedSolution = existing ? existing.revealed_solution : 0;
+    const revealedSolution =
+      step.type === 'self_check' ? 1 : existing ? existing.revealed_solution : 0;
 
     stepAnswers[stepId] = result.userAnswer;
     stepResults[stepId] = result;
@@ -3615,7 +3753,7 @@ export class QuizStore {
   } | null {
     const row = this.db
       .prepare(
-        "SELECT * FROM chemistry_essays WHERE id = ? AND subject = 'hoa-hoc-12' AND status = 'published'",
+        "SELECT * FROM chemistry_essays WHERE id = ? AND subject IN ('hoa-hoc-12', 'sinh-hoc-12') AND status = 'published'",
       )
       .get(essayId) as unknown as ChemistryEssayRow | undefined;
     if (!row) return null;
@@ -3660,7 +3798,7 @@ export class QuizStore {
         `DELETE FROM player_essay_progress
          WHERE player_id = ?
            AND essay_id = ?
-           AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject = 'hoa-hoc-12')`,
+           AND essay_id IN (SELECT id FROM chemistry_essays WHERE subject IN ('hoa-hoc-12', 'sinh-hoc-12'))`,
       )
       .run(playerId, essayId);
     return Number(res.changes) > 0;
@@ -3674,8 +3812,15 @@ export class QuizStore {
       search?: string;
     } = {},
   ): AdminChemistryEssay[] {
-    const clauses: string[] = ["subject = 'hoa-hoc-12'"];
+    const clauses: string[] = [];
     const params: string[] = [];
+    if (filter.subject === 'all') {
+      clauses.push("subject IN ('hoa-hoc-12', 'sinh-hoc-12')");
+    } else if (filter.subject === 'sinh-hoc-12') {
+      clauses.push("subject = 'sinh-hoc-12'");
+    } else {
+      clauses.push("subject = 'hoa-hoc-12'");
+    }
     if (filter.lesson && filter.lesson !== 'all') {
       clauses.push('lesson = ?');
       params.push(filter.lesson);
@@ -3703,21 +3848,25 @@ export class QuizStore {
 
   getAdminEssayById(id: string): AdminChemistryEssay | null {
     const row = this.db
-      .prepare("SELECT * FROM chemistry_essays WHERE id = ? AND subject = 'hoa-hoc-12'")
+      .prepare(
+        "SELECT * FROM chemistry_essays WHERE id = ? AND subject IN ('hoa-hoc-12', 'sinh-hoc-12')",
+      )
       .get(id) as unknown as ChemistryEssayRow | undefined;
     return row ? this.rowToAdminEssay(row) : null;
   }
 
   upsertAdminEssay(essay: AdminChemistryEssay): AdminChemistryEssay {
-    if (essay.subject !== 'hoa-hoc-12') {
-      throw new Error(`upsertAdminEssay only allows hoa-hoc-12, received ${essay.subject}`);
+    if (essay.subject !== 'hoa-hoc-12' && essay.subject !== 'sinh-hoc-12') {
+      throw new Error(
+        `upsertAdminEssay only allows hoa-hoc-12 or sinh-hoc-12, received ${essay.subject}`,
+      );
     }
     this.db
       .prepare(
         `INSERT INTO chemistry_essays (
           id, subject, lesson, exam_ref, title, problem_md, media_json, steps_json,
           full_solution_md, difficulty, sort_order, status, created_at, updated_at
-        ) VALUES (?, 'hoa-hoc-12', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           lesson = excluded.lesson,
           exam_ref = excluded.exam_ref,
@@ -3730,10 +3879,11 @@ export class QuizStore {
           sort_order = excluded.sort_order,
           status = excluded.status,
           updated_at = excluded.updated_at
-        WHERE chemistry_essays.subject = 'hoa-hoc-12'`,
+        WHERE chemistry_essays.subject = excluded.subject`,
       )
       .run(
         essay.id,
+        essay.subject,
         essay.lesson,
         essay.examRef,
         essay.title,
@@ -3748,7 +3898,7 @@ export class QuizStore {
         essay.updatedAt,
       );
     const saved = this.getAdminEssayById(essay.id);
-    if (!saved) {
+    if (!saved || saved.subject !== essay.subject) {
       throw new Error(`ID "${essay.id}" belongs to another subject and cannot be overwritten.`);
     }
     return saved;
@@ -3756,7 +3906,9 @@ export class QuizStore {
 
   deleteAdminEssay(id: string): boolean {
     const res = this.db
-      .prepare("DELETE FROM chemistry_essays WHERE id = ? AND subject = 'hoa-hoc-12'")
+      .prepare(
+        "DELETE FROM chemistry_essays WHERE id = ? AND subject IN ('hoa-hoc-12', 'sinh-hoc-12')",
+      )
       .run(id);
     return Number(res.changes) > 0;
   }
