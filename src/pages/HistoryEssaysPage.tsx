@@ -22,6 +22,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   HISTORY_DISTRACTOR_LABELS,
   type ClientHistoryRecallGroup,
+  type HistoryQuestionNumber,
   type HistoryRecallGradeResponse,
   type HistoryRecallGroupGradeResult,
   type HistoryRecallMistakeSummary,
@@ -99,45 +100,86 @@ function OptionFeedbackCard({
   );
 }
 
-function ComparisonTable({ rows }: { rows: StudentHistoryEssayStudy['comparisonRows'] }) {
+function formatQuestionScope(essays: StudentHistoryEssayStudy[]): string {
+  const nums = essays.map((e) => e.questionNumber);
+  if (nums.length === 0) return 'Câu 2, Câu 3 & Câu 4';
+  if (nums.length === 1) return `Câu ${nums[0]}`;
+  const head = nums.slice(0, -1).map((n) => `Câu ${n}`).join(', ');
+  return `${head} & Câu ${nums[nums.length - 1]}`;
+}
+
+function ComparisonTable({
+  rows,
+  checkedCodes,
+  onToggleCode,
+}: {
+  rows: StudentHistoryEssayStudy['comparisonRows'];
+  checkedCodes: string[];
+  onToggleCode: (code: string) => void;
+}) {
+  const checkedSet = new Set(checkedCodes);
   return (
     <div>
       {/* Mobile stacked cards (< md): zero clipping, 100% readable vertically */}
       <div className="space-y-2.5 md:hidden">
-        {rows.map((r) => (
-          <div
-            key={r.code}
-            className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-xs"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
-              <span className="font-mono font-bold text-accent">{r.code}</span>
-              <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200">
-                {r.section}
-              </span>
+        {rows.map((r) => {
+          const isChecked = checkedSet.has(r.code);
+          return (
+            <div
+              key={r.code}
+              className={`rounded-xl border p-3.5 text-xs transition ${
+                isChecked
+                  ? 'border-emerald-300 bg-emerald-50/60'
+                  : 'border-slate-200 bg-slate-50/60'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isChecked}
+                    aria-label={`Tự đối chiếu ý ${r.code}`}
+                    onClick={() => onToggleCode(r.code)}
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border transition ${
+                      isChecked
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 bg-white text-transparent'
+                    }`}
+                  >
+                    <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                  </button>
+                  <span className="font-mono font-bold text-accent">{r.code}</span>
+                </div>
+                <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-600 ring-1 ring-slate-200">
+                  {r.section}
+                </span>
+              </div>
+              <div className="mt-2.5 space-y-2">
+                <div>
+                  <p className="font-semibold text-slate-500">Nội dung gốc (từ cô)</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-900">{r.sourcePoint}</p>
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-500">Trong bản chi tiết</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-700">{r.detailedSummary}</p>
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-500">Trong bản rút gọn</p>
+                  <p className="mt-0.5 leading-relaxed text-slate-700">{r.conciseSummary}</p>
+                </div>
+              </div>
             </div>
-            <div className="mt-2.5 space-y-2">
-              <div>
-                <p className="font-semibold text-slate-500">Nội dung gốc (từ cô)</p>
-                <p className="mt-0.5 leading-relaxed text-slate-900">{r.sourcePoint}</p>
-              </div>
-              <div>
-                <p className="font-semibold text-slate-500">Trong bản chi tiết</p>
-                <p className="mt-0.5 leading-relaxed text-slate-700">{r.detailedSummary}</p>
-              </div>
-              <div>
-                <p className="font-semibold text-slate-500">Trong bản rút gọn</p>
-                <p className="mt-0.5 leading-relaxed text-slate-700">{r.conciseSummary}</p>
-              </div>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
-      {/* Tablet & Desktop 5-column table (>= md) */}
+      {/* Tablet & Desktop 6-column table (>= md) with interactive self-check column */}
       <div className="hidden overflow-x-auto rounded-xl border border-slate-200 bg-white md:block">
-        <table className="w-full min-w-[640px] border-collapse text-left text-xs sm:text-sm">
+        <table className="w-full min-w-[680px] border-collapse text-left text-xs sm:text-sm">
           <thead>
             <tr className="border-b border-slate-200 bg-slate-50 text-slate-700">
+              <th className="w-16 px-3 py-2.5 text-center font-semibold">Đã nhớ</th>
               <th className="w-24 px-3 py-2.5 font-semibold">Mã ý</th>
               <th className="w-40 px-3 py-2.5 font-semibold">Mục</th>
               <th className="px-3 py-2.5 font-semibold">Nội dung gốc (từ cô)</th>
@@ -146,19 +188,41 @@ function ComparisonTable({ rows }: { rows: StudentHistoryEssayStudy['comparisonR
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {rows.map((r) => (
-              <tr key={r.code} className="hover:bg-slate-50/70">
-                <td className="px-3 py-2.5 align-top font-mono text-xs font-bold text-accent">
-                  {r.code}
-                </td>
-                <td className="px-3 py-2.5 align-top text-xs font-medium text-slate-600">
-                  {r.section}
-                </td>
-                <td className="px-3 py-2.5 align-top text-slate-800">{r.sourcePoint}</td>
-                <td className="px-3 py-2.5 align-top text-slate-700">{r.detailedSummary}</td>
-                <td className="px-3 py-2.5 align-top text-slate-700">{r.conciseSummary}</td>
-              </tr>
-            ))}
+            {rows.map((r) => {
+              const isChecked = checkedSet.has(r.code);
+              return (
+                <tr
+                  key={r.code}
+                  className={isChecked ? 'bg-emerald-50/50 hover:bg-emerald-50/80' : 'hover:bg-slate-50/70'}
+                >
+                  <td className="px-3 py-2.5 text-center align-top">
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={isChecked}
+                      aria-label={`Tự đối chiếu ý ${r.code}`}
+                      onClick={() => onToggleCode(r.code)}
+                      className={`mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded border transition ${
+                        isChecked
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-300 bg-white text-transparent hover:border-emerald-500'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                    </button>
+                  </td>
+                  <td className="px-3 py-2.5 align-top font-mono text-xs font-bold text-accent">
+                    {r.code}
+                  </td>
+                  <td className="px-3 py-2.5 align-top text-xs font-medium text-slate-600">
+                    {r.section}
+                  </td>
+                  <td className="px-3 py-2.5 align-top text-slate-800">{r.sourcePoint}</td>
+                  <td className="px-3 py-2.5 align-top text-slate-700">{r.detailedSummary}</td>
+                  <td className="px-3 py-2.5 align-top text-slate-700">{r.conciseSummary}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -177,12 +241,14 @@ export function HistoryEssaysPage() {
 
   // Top-level strictly separated tabs (Detailed / Concise / Recall)
   const [activeTab, setActiveTab] = useState<MainSectionTab>('detailed');
-  const [selectedQuestionNum, setSelectedQuestionNum] = useState<3 | 4>(3);
+  const [selectedQuestionNum, setSelectedQuestionNum] = useState<HistoryQuestionNumber>(2);
   const [showComparison, setShowComparison] = useState(true);
+  const [selfCheckedByEssay, setSelfCheckedByEssay] = useState<Record<string, string[]>>({});
 
   // Recall Practice state
   const [recallMode, setRecallMode] = useState<HistoryRecallMode>('single_question');
-  const [singleQuestionNum, setSingleQuestionNum] = useState<3 | 4>(3);
+  const [singleQuestionNum, setSingleQuestionNum] = useState<HistoryQuestionNumber>(2);
+  const [useEquivalentWording, setUseEquivalentWording] = useState(false);
   const [practiceGroups, setPracticeGroups] = useState<ClientHistoryRecallGroup[]>([]);
   const [loadingPractice, setLoadingPractice] = useState(false);
   const [practiceError, setPracticeError] = useState<string | null>(null);
@@ -242,10 +308,11 @@ export function HistoryEssaysPage() {
   }, [loadStudy]);
 
   const loadPracticeRound = useCallback(
-    async (mode: HistoryRecallMode, qNum?: 3 | 4) => {
+    async (mode: HistoryRecallMode, qNum?: HistoryQuestionNumber, rephrased = false) => {
       if (loadingPracticeRef.current) return;
       loadingPracticeRef.current = true;
-      const roundKey = `${mode}:${mode === 'single_question' ? (qNum ?? 3) : 'all'}`;
+      const effectiveRephrased = mode === 'mistake_review' ? true : rephrased;
+      const roundKey = `${mode}:${mode === 'single_question' ? (qNum ?? 2) : 'all'}:${effectiveRephrased ? 'rephrased' : 'original'}`;
       setLoadingPractice(true);
       setPracticeError(null);
       setRoundResult(null);
@@ -256,6 +323,7 @@ export function HistoryEssaysPage() {
         const data = await api.getHistoryRecallPractice(
           mode,
           mode === 'single_question' ? qNum : undefined,
+          mode === 'mistake_review' ? undefined : rephrased,
         );
         loadedPracticeKeyRef.current = roundKey;
         setPracticeGroups(data.groups);
@@ -282,10 +350,18 @@ export function HistoryEssaysPage() {
 
   useEffect(() => {
     if (activeTab !== 'recall' || !hasRecallEnabled || loadingPracticeRef.current) return;
-    const targetKey = `${recallMode}:${recallMode === 'single_question' ? singleQuestionNum : 'all'}`;
+    const effectiveRephrased = recallMode === 'mistake_review' ? true : useEquivalentWording;
+    const targetKey = `${recallMode}:${recallMode === 'single_question' ? singleQuestionNum : 'all'}:${effectiveRephrased ? 'rephrased' : 'original'}`;
     if (loadedPracticeKeyRef.current === targetKey) return;
-    void loadPracticeRound(recallMode, singleQuestionNum);
-  }, [activeTab, hasRecallEnabled, loadPracticeRound, recallMode, singleQuestionNum]);
+    void loadPracticeRound(recallMode, singleQuestionNum, useEquivalentWording);
+  }, [
+    activeTab,
+    hasRecallEnabled,
+    loadPracticeRound,
+    recallMode,
+    singleQuestionNum,
+    useEquivalentWording,
+  ]);
 
   function toggleOption(groupId: string, optionId: string) {
     setSelections((prev) => {
@@ -296,18 +372,32 @@ export function HistoryEssaysPage() {
     });
   }
 
+  function toggleSelfCheckCode(essayId: string, code: string) {
+    setSelfCheckedByEssay((prev) => {
+      const current = prev[essayId] ?? [];
+      const next = current.includes(code)
+        ? current.filter((c) => c !== code)
+        : [...current, code];
+      return { ...prev, [essayId]: next };
+    });
+  }
+
   async function handleSubmitSingleGroup(group: ClientHistoryRecallGroup) {
     if (submitting) return;
     setSubmitting(true);
     setPracticeError(null);
     try {
-      const res = await api.gradeHistoryRecall('single_question', [
-        {
-          essayId: group.essayId,
-          groupId: group.groupId,
-          selectedIds: selections[group.groupId] ?? [],
-        },
-      ]);
+      const res = await api.gradeHistoryRecall(
+        'single_question',
+        [
+          {
+            essayId: group.essayId,
+            groupId: group.groupId,
+            selectedIds: selections[group.groupId] ?? [],
+          },
+        ],
+        group.isRephrased,
+      );
       if (res.results[0]) {
         setSingleResults((prev) => ({ ...prev, [group.groupId]: res.results[0] }));
       }
@@ -329,7 +419,11 @@ export function HistoryEssaysPage() {
         groupId: g.groupId,
         selectedIds: selections[g.groupId] ?? [],
       }));
-      const res = await api.gradeHistoryRecall(recallMode, submissions);
+      const res = await api.gradeHistoryRecall(
+        recallMode,
+        submissions,
+        recallMode === 'mistake_review' ? true : useEquivalentWording,
+      );
       setRoundResult(res);
       setMistakeSummary(res.mistakeSummary);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -362,6 +456,8 @@ export function HistoryEssaysPage() {
 
   const activeEssay =
     essays.find((e) => e.questionNumber === selectedQuestionNum) ?? essays[0] ?? null;
+  const questionScopeLabel = formatQuestionScope(essays);
+  const activeCheckedCodes = activeEssay ? (selfCheckedByEssay[activeEssay.id] ?? []) : [];
   const recallEnabledEssays = essays.filter((e) => e.recallEnabled);
   const currentSingleGroup = practiceGroups[activeGroupIdx] ?? null;
   const currentSingleResult = currentSingleGroup
@@ -385,7 +481,7 @@ export function HistoryEssaysPage() {
             Quay lại trang chủ
           </Link>
           <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-semibold text-accent">
-            Lịch sử 12 · Tự luận Câu 3 & Câu 4
+            Lịch sử 12 · Tự luận {questionScopeLabel}
           </span>
         </div>
 
@@ -394,7 +490,7 @@ export function HistoryEssaysPage() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
-                TỰ LUẬN LỊCH SỬ 12 – CÂU 3 & CÂU 4
+                TỰ LUẬN LỊCH SỬ 12 – {questionScopeLabel.toUpperCase()}
               </h1>
               <p className="mt-1 text-sm text-slate-600">
                 Ôn tập đúng chuẩn phần nội dung của cô giáo với 3 mục tách biệt: bản chi tiết để hiểu
@@ -511,8 +607,8 @@ export function HistoryEssaysPage() {
               Nội dung đang chờ quản trị viên kiểm duyệt và xuất bản
             </h2>
             <p className="mx-auto mt-1 max-w-lg text-sm text-slate-600">
-              Phần Tự luận Lịch sử 12 (Câu 3 và Câu 4) được lưu ở trạng thái bản nháp để giáo viên /
-              quản trị viên rà soát đầy đủ trước khi mở công khai cho học sinh.
+              Phần Tự luận Lịch sử 12 (Câu 2, Câu 3 và Câu 4) được lưu ở trạng thái bản nháp để giáo
+              viên / quản trị viên rà soát đầy đủ trước khi mở công khai cho học sinh.
             </p>
           </section>
         ) : (
@@ -535,7 +631,7 @@ export function HistoryEssaysPage() {
             {/* ==================== TAB 1 & TAB 2: STUDY CONTENT (NO PRACTICE MIXED IN) ==================== */}
             {(activeTab === 'detailed' || activeTab === 'concise') && activeEssay && (
               <div className="mt-6 space-y-5">
-                {/* Question Switcher: Câu 3 / Câu 4 */}
+                {/* Question Switcher: Câu 2 / Câu 3 / Câu 4 */}
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-slate-500">Chọn câu hỏi:</span>
@@ -594,31 +690,52 @@ export function HistoryEssaysPage() {
                   </div>
                 </article>
 
-                {/* Mandatory 1-to-1 Comparison Table */}
+                {/* Mandatory 1-to-1 Comparison & Self-Check Table */}
                 <section className="rounded-xl border border-slate-200 bg-white p-5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Table2 className="h-4 w-4 text-accent" />
                       <h3 className="text-sm font-bold text-slate-900 sm:text-base">
-                        Bảng đối chiếu đầy đủ luận điểm ({activeEssay.comparisonRows.length}/
+                        Tiêu chí tự đối chiếu &amp; Bảng so sánh ({activeEssay.comparisonRows.length}/
                         {activeEssay.comparisonRows.length} ý gốc)
                       </h3>
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
+                        Đã tự kiểm tra: {activeCheckedCodes.length}/{activeEssay.comparisonRows.length} ý
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowComparison((v) => !v)}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      {showComparison ? 'Thu gọn bảng đối chiếu' : 'Mở bảng đối chiếu'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {activeCheckedCodes.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelfCheckedByEssay((prev) => ({ ...prev, [activeEssay.id]: [] }))
+                          }
+                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        >
+                          Đặt lại dấu tích
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowComparison((v) => !v)}
+                        className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        {showComparison ? 'Thu gọn bảng đối chiếu' : 'Mở bảng đối chiếu'}
+                      </button>
+                    </div>
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
-                    Mỗi luận điểm trong bản gốc của cô đều có ánh xạ tương ứng 1–1 ở cả bản chi tiết
-                    và bản rút gọn, bảo đảm không thiếu kiến thức.
+                    Đánh dấu từng ý khi tự nhẩm hoặc tự viết lại theo đúng nghĩa cốt lõi (không bắt
+                    buộc thuộc từng chữ). Mọi luận điểm gốc từ cô đều có ánh xạ 1–1 ở cả bản chi
+                    tiết và bản rút gọn.
                   </p>
                   {showComparison && (
                     <div className="mt-3">
-                      <ComparisonTable rows={activeEssay.comparisonRows} />
+                      <ComparisonTable
+                        rows={activeEssay.comparisonRows}
+                        checkedCodes={activeCheckedCodes}
+                        onToggleCode={(code) => toggleSelfCheckCode(activeEssay.id, code)}
+                      />
                     </div>
                   )}
                 </section>
@@ -656,8 +773,8 @@ export function HistoryEssaysPage() {
                             Chế độ 1 – Luyện từng câu
                           </div>
                           <p className="mt-1 text-xs text-slate-600">
-                            Chọn Câu 3 hoặc Câu 4, luyện từng nhóm ý, xem giải thích ngay và làm lại
-                            với thứ tự trộn mới.
+                            Chọn {questionScopeLabel}, luyện từng nhóm ý, xem giải thích ngay và làm
+                            lại với thứ tự trộn mới.
                           </p>
                         </button>
 
@@ -676,8 +793,8 @@ export function HistoryEssaysPage() {
                             Chế độ 2 – Kiểm tra tổng hợp
                           </div>
                           <p className="mt-1 text-xs text-slate-600">
-                            Trộn ngẫu nhiên Câu 3 và Câu 4, ẩn toàn bộ đáp án cho đến khi nộp toàn
-                            bài.
+                            Trộn ngẫu nhiên {questionScopeLabel}, ẩn toàn bộ đáp án cho đến khi nộp
+                            toàn bài.
                           </p>
                         </button>
 
@@ -709,15 +826,33 @@ export function HistoryEssaysPage() {
                         </button>
                       </div>
 
-                      {/* Transparent scoring rule note */}
-                      <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-600">
-                        <strong className="text-slate-800">Quy tắc chấm điểm minh bạch:</strong> Tối
-                        đa <strong>10 điểm/nhóm</strong>. Chọn đúng mỗi ý cộng{' '}
-                        <code className="rounded bg-white px-1 py-0.5">+10/C</code> điểm; bỏ sót ý
-                        đúng không đạt điểm tối đa; chọn nhầm mỗi ý nhiễu trừ{' '}
-                        <code className="rounded bg-white px-1 py-0.5">−10/min(C, D)</code> điểm
-                        (chọn tất cả các ý sẽ nhận <strong>0 điểm</strong>; điểm tối thiểu luôn bằng{' '}
-                        <strong>0</strong>). Số ý đúng &amp; ý nhiễu thay đổi theo từng nhóm.
+                      {/* Transparent scoring rule note + equivalent-meaning toggle */}
+                      <div className="mt-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                        <div>
+                          <strong className="text-slate-800">Quy tắc chấm điểm minh bạch:</strong> Tối
+                          đa <strong>10 điểm/nhóm</strong>. Chọn đúng mỗi ý cộng{' '}
+                          <code className="rounded bg-white px-1 py-0.5">+10/C</code> điểm; bỏ sót ý
+                          đúng không đạt điểm tối đa; chọn nhầm mỗi ý nhiễu trừ{' '}
+                          <code className="rounded bg-white px-1 py-0.5">−10/min(C, D)</code> điểm
+                          (chọn tất cả các ý sẽ nhận <strong>0 điểm</strong>; điểm tối thiểu luôn bằng{' '}
+                          <strong>0</strong>). Số ý đúng &amp; ý nhiễu thay đổi theo từng nhóm.
+                        </div>
+                        {recallMode !== 'mistake_review' && (
+                          <label className="inline-flex cursor-pointer items-center gap-2 border-t border-slate-200/80 pt-2 text-slate-700">
+                            <input
+                              type="checkbox"
+                              disabled={loadingPractice}
+                              checked={useEquivalentWording}
+                              onChange={(e) => setUseEquivalentWording(e.target.checked)}
+                              className="h-4 w-4 rounded border-slate-300 text-accent focus:ring-accent"
+                            />
+                            <span>
+                              <strong>Diễn đạt tương đương về nghĩa</strong> — luyện nhận diện ý đúng
+                              theo cách diễn đạt mới (chấp nhận tương đương nghĩa, không bắt buộc học
+                              thuộc từng chữ).
+                            </span>
+                          </label>
+                        )}
                       </div>
                     </section>
 
@@ -731,7 +866,13 @@ export function HistoryEssaysPage() {
                           <button
                             type="button"
                             disabled={loadingPractice}
-                            onClick={() => void loadPracticeRound(recallMode, singleQuestionNum)}
+                            onClick={() =>
+                              void loadPracticeRound(
+                                recallMode,
+                                singleQuestionNum,
+                                useEquivalentWording,
+                              )
+                            }
                             className="inline-flex items-center gap-1 rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
@@ -777,7 +918,11 @@ export function HistoryEssaysPage() {
                             type="button"
                             disabled={loadingPractice}
                             onClick={() =>
-                              void loadPracticeRound('single_question', singleQuestionNum)
+                              void loadPracticeRound(
+                                'single_question',
+                                singleQuestionNum,
+                                useEquivalentWording,
+                              )
                             }
                             className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
@@ -977,6 +1122,7 @@ export function HistoryEssaysPage() {
                                           void loadPracticeRound(
                                             'single_question',
                                             singleQuestionNum,
+                                            useEquivalentWording,
                                           )
                                         }
                                         className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -1106,7 +1252,7 @@ export function HistoryEssaysPage() {
                                 <div>
                                   <span className="rounded-md bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-accent">
                                     {recallMode === 'mixed_exam'
-                                      ? 'Kết quả Kiểm tra tổng hợp (Câu 3 & Câu 4)'
+                                      ? `Kết quả Kiểm tra tổng hợp (${questionScopeLabel})`
                                       : 'Kết quả Ôn tập ý sai (Diễn đạt mới)'}
                                   </span>
                                   <h3 className="mt-2 text-2xl font-bold text-slate-900">
@@ -1129,7 +1275,13 @@ export function HistoryEssaysPage() {
                                   <button
                                     type="button"
                                     disabled={loadingPractice}
-                                    onClick={() => void loadPracticeRound(recallMode)}
+                                    onClick={() =>
+                                      void loadPracticeRound(
+                                        recallMode,
+                                        undefined,
+                                        useEquivalentWording,
+                                      )
+                                    }
                                     className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50 sm:text-sm"
                                   >
                                     <RotateCcw className="h-4 w-4" />
@@ -1210,7 +1362,7 @@ export function HistoryEssaysPage() {
                             <p className="mx-auto mt-1 max-w-md text-xs text-slate-600 sm:text-sm">
                               {recallMode === 'mistake_review'
                                 ? 'Hãy làm Chế độ 1 (Luyện từng câu) hoặc Chế độ 2 (Kiểm tra tổng hợp). Nếu có luận điểm bị bỏ sót hoặc ý nhiễu chọn nhầm, hệ thống sẽ tự động gom vào đây.'
-                                : 'Quản trị viên chưa bật chế độ luyện nhớ cho Câu 3 hoặc Câu 4.'}
+                                : 'Quản trị viên chưa bật chế độ luyện nhớ cho các câu tự luận Lịch sử 12.'}
                             </p>
                             {recallMode === 'mistake_review' && (
                               <button
@@ -1231,7 +1383,7 @@ export function HistoryEssaysPage() {
                                 <Layers className="h-4 w-4 text-accent" />
                                 <span className="font-semibold text-slate-800">
                                   {recallMode === 'mixed_exam'
-                                    ? `Đề tổng hợp đã trộn ngẫu nhiên (${practiceGroups.length} nhóm ý từ Câu 3 & Câu 4)`
+                                    ? `Đề tổng hợp đã trộn ngẫu nhiên (${practiceGroups.length} nhóm ý từ ${questionScopeLabel})`
                                     : `Phiên ôn tập ý sai (${practiceGroups.length} nhóm · diễn đạt mới)`}
                                 </span>
                                 <span className="rounded bg-slate-100 px-2 py-0.5 text-slate-600">

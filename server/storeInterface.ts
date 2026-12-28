@@ -20,6 +20,7 @@ import type {
   FeedbackItem,
   FeedbackStatus,
   FeedbackSubject,
+  HistoryQuestionNumber,
   HistoryRecallGradeResponse,
   HistoryRecallMistakeSummary,
   HistoryRecallMode,
@@ -357,7 +358,7 @@ export interface QuizStoreLike {
   upsertAdminEssay(essay: AdminChemistryEssay): MaybePromise<AdminChemistryEssay>;
   deleteAdminEssay(id: string): MaybePromise<boolean>;
 
-  // History 12 Essays (Q3 & Q4) + Recall Practice
+  // History 12 Essays (Q2, Q3 & Q4) + Recall Practice
   getStudentHistoryEssayStudy(playerId: string): MaybePromise<{
     essays: StudentHistoryEssayStudy[];
     mistakeSummary: HistoryRecallMistakeSummary;
@@ -365,7 +366,8 @@ export interface QuizStoreLike {
   getStudentHistoryRecallPractice(
     playerId: string,
     mode: HistoryRecallMode,
-    questionNumber?: 3 | 4,
+    questionNumber?: HistoryQuestionNumber,
+    useRephrased?: boolean,
   ): MaybePromise<{
     mode: HistoryRecallMode;
     groups: ClientHistoryRecallGroup[];
@@ -375,6 +377,7 @@ export interface QuizStoreLike {
     playerId: string,
     mode: HistoryRecallMode,
     submissions: Array<{ essayId: string; groupId: string; selectedIds: string[] }>,
+    useRephrasedOverride?: boolean,
   ): MaybePromise<
     | { status: 'ok'; data: HistoryRecallGradeResponse }
     | { status: 'not_found' | 'disabled' | 'invalid_group' | 'invalid_option' }

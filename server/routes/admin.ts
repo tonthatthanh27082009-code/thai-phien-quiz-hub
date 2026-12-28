@@ -779,7 +779,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     res.json({ ok: true });
   });
 
-  // ==================== ADMIN HISTORY 12 ESSAYS (Q3 & Q4) + RECALL ====================
+  // ==================== ADMIN HISTORY 12 ESSAYS (Q2, Q3 & Q4) + RECALL ====================
   router.get('/history-recall', async (_req, res) => {
     const essays = await store.listAdminHistoryEssays();
     const published = essays.filter((e) => e.status === 'published').length;
@@ -801,7 +801,7 @@ export function createAdminRouter(store: QuizStoreLike, sessionSecret: string): 
     const existing = await store.getAdminHistoryEssay(req.params.id);
     if (!existing) {
       res.status(404).json({
-        error: 'Không tìm thấy nội dung tự luận Lịch sử 12 (chỉ hỗ trợ Câu 3 và Câu 4).',
+        error: 'Không tìm thấy nội dung tự luận Lịch sử 12 (hỗ trợ Câu 2, Câu 3 và Câu 4).',
       });
       return;
     }

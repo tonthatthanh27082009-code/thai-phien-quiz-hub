@@ -935,6 +935,7 @@ export const adminHistoryEssayToggleSchema = z.object({
 export const historyRecallGradeBodySchema = z
   .object({
     mode: z.enum(['single_question', 'mixed_exam', 'mistake_review']),
+    useRephrased: z.boolean().optional(),
     submissions: z
       .array(
         z.object({

@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express';
-import type { HistoryRecallMode, PlayerSession } from '../../shared/types.js';
+import type { HistoryQuestionNumber, HistoryRecallMode, PlayerSession } from '../../shared/types.js';
 import { readPlayerIdFromRequest } from '../auth.js';
 import type { QuizStoreLike } from '../storeInterface.js';
 import { historyRecallGradeBodySchema } from '../validation.js';
@@ -39,7 +39,10 @@ export function createHistoryRecallRouter(store: QuizStoreLike, sessionSecret: s
       rawMode === 'mixed_exam' || rawMode === 'mistake_review' ? rawMode : 'single_question';
 
     const rawQ = String(req.query.questionNumber ?? '');
-    const questionNumber: 3 | 4 | undefined = rawQ === '3' ? 3 : rawQ === '4' ? 4 : undefined;
+    const questionNumber: HistoryQuestionNumber | undefined =
+      rawQ === '2' ? 2 : rawQ === '3' ? 3 : rawQ === '4' ? 4 : undefined;
+    const rawRephrased = String(req.query.rephrased ?? '');
+    const useRephrased = rawRephrased === '1' || rawRephrased === 'true';
 
     try {
       await store.recordPlayerSubjectActivity(player.playerId, 'lich-su-12');
@@ -47,7 +50,12 @@ export function createHistoryRecallRouter(store: QuizStoreLike, sessionSecret: s
       // Non-critical
     }
 
-    const data = await store.getStudentHistoryRecallPractice(player.playerId, mode, questionNumber);
+    const data = await store.getStudentHistoryRecallPractice(
+      player.playerId,
+      mode,
+      questionNumber,
+      useRephrased,
+    );
     res.json(data);
   });
 
@@ -69,6 +77,7 @@ export function createHistoryRecallRouter(store: QuizStoreLike, sessionSecret: s
       player.playerId,
       parsed.data.mode,
       parsed.data.submissions,
+      parsed.data.useRephrased,
     );
     if (outcome.status !== 'ok') {
       if (outcome.status === 'disabled') {

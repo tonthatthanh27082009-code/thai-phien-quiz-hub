@@ -1472,6 +1472,8 @@ export interface AdminChemistryEssay {
 
 // ==================== HISTORY 12 ESSAYS (Q3 & Q4) + RECALL SYSTEM ====================
 
+export type HistoryQuestionNumber = 2 | 3 | 4;
+
 export type HistoryDistractorType =
   | 'wrong_event'
   | 'wrong_time'
@@ -1487,7 +1489,7 @@ export const HISTORY_DISTRACTOR_LABELS: Record<HistoryDistractorType, string> = 
   wrong_actor: 'Sai nhân vật / chủ thể',
   cause_effect_swap: 'Đảo ngược nguyên nhân – kết quả',
   detail_altered: 'Thay đổi chi tiết quan trọng',
-  cross_question: 'Nhầm nội dung Câu 3 ↔ Câu 4',
+  cross_question: 'Nhầm nội dung giữa các câu tự luận',
   off_focus: 'Không đúng trọng tâm câu hỏi',
 };
 
@@ -1521,7 +1523,7 @@ export interface HistoryRecallGroup {
 
 export interface HistoryEssayMeta {
   kind: 'history_recall_v1';
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   sourceUrl: string;
   sourceSection: string;
   recallEnabled: boolean;
@@ -1533,7 +1535,7 @@ export interface AdminHistoryEssay {
   id: string;
   subject: 'lich-su-12';
   lesson: LessonId;
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   examRef: string;
   title: string;
   detailedMd: string;
@@ -1552,7 +1554,7 @@ export interface AdminHistoryEssay {
 
 export interface StudentHistoryEssayStudy {
   id: string;
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   lesson: LessonId;
   examRef: string;
   title: string;
@@ -1571,7 +1573,7 @@ export interface ClientHistoryRecallOption {
 
 export interface ClientHistoryRecallGroup {
   essayId: string;
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   essayTitle: string;
   groupId: string;
   title: string;
@@ -1597,7 +1599,7 @@ export interface HistoryRecallOptionFeedback {
 
 export interface HistoryRecallGroupGradeResult {
   essayId: string;
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   groupId: string;
   title: string;
   sectionLabel: string;
@@ -1627,7 +1629,7 @@ export interface HistoryRecallGradeResponse {
 
 export interface HistoryOptionMistakeRecord {
   essayId: string;
-  questionNumber: 3 | 4;
+  questionNumber: HistoryQuestionNumber;
   groupId: string;
   groupTitle: string;
   optionId: string;
@@ -1649,7 +1651,7 @@ export interface HistoryRecallMistakeSummary {
   totalGroupCount: number;
   weakItems: Array<{
     essayId: string;
-    questionNumber: 3 | 4;
+    questionNumber: HistoryQuestionNumber;
     groupId: string;
     groupTitle: string;
     optionId: string;

@@ -24,6 +24,7 @@ import type {
   FeedbackStatus,
   FeedbackSubject,
   FeedbackSubmitResponse,
+  HistoryQuestionNumber,
   HistoryRecallGradeResponse,
   HistoryRecallMistakeSummary,
   HistoryRecallMode,
@@ -715,16 +716,21 @@ export const api = {
       method: 'DELETE',
     }),
 
-  // Student History 12 Essays (Q3 & Q4) + Recall Practice
+  // Student History 12 Essays (Q2, Q3 & Q4) + Recall Practice
   getHistoryEssayStudy: () =>
     requestJson<{
       essays: StudentHistoryEssayStudy[];
       mistakeSummary: HistoryRecallMistakeSummary;
     }>('/api/history-recall/study'),
 
-  getHistoryRecallPractice: (mode: HistoryRecallMode, questionNumber?: 3 | 4) => {
+  getHistoryRecallPractice: (
+    mode: HistoryRecallMode,
+    questionNumber?: HistoryQuestionNumber,
+    rephrased?: boolean,
+  ) => {
     const qs = new URLSearchParams({ mode });
     if (questionNumber) qs.set('questionNumber', String(questionNumber));
+    if (rephrased) qs.set('rephrased', '1');
     return requestJson<{
       mode: HistoryRecallMode;
       groups: ClientHistoryRecallGroup[];
@@ -735,10 +741,15 @@ export const api = {
   gradeHistoryRecall: (
     mode: HistoryRecallMode,
     submissions: Array<{ essayId: string; groupId: string; selectedIds: string[] }>,
+    useRephrased?: boolean,
   ) =>
     requestJson<HistoryRecallGradeResponse>('/api/history-recall/grade', {
       method: 'POST',
-      body: JSON.stringify({ mode, submissions }),
+      body: JSON.stringify({
+        mode,
+        submissions,
+        ...(useRephrased !== undefined ? { useRephrased } : {}),
+      }),
     }),
 
   resetHistoryRecallMistakes: () =>

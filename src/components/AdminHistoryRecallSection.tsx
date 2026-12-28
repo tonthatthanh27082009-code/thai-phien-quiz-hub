@@ -122,7 +122,7 @@ export function AdminHistoryRecallSection({
         const msg =
           err instanceof ApiError
             ? err.message
-            : 'Không thể tải danh sách Tự luận Lịch sử 12 (Câu 3 & Câu 4).';
+            : 'Không thể tải danh sách Tự luận Lịch sử 12 (Câu 2, Câu 3 & Câu 4).';
         setLoadError(msg);
         onError(msg);
       }
@@ -318,7 +318,7 @@ export function AdminHistoryRecallSection({
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Tổng câu tự luận Sử 12</p>
           <p className="mt-1 text-2xl font-bold text-slate-900">{stats.total}</p>
-          <p className="text-[11px] text-slate-500">Phạm vi: Câu 3 &amp; Câu 4</p>
+          <p className="text-[11px] text-slate-500">Phạm vi: Câu 2, Câu 3 &amp; Câu 4</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Đã xuất bản</p>
@@ -347,10 +347,9 @@ export function AdminHistoryRecallSection({
           Quy trình kiểm duyệt trước khi xuất bản
         </p>
         <p className="mt-1">
-          Nội dung Câu 3 và Câu 4 được khởi tạo ở trạng thái <strong>Bản nháp</strong> (không tự
-          động công khai). Quản trị viên nhấn <strong>Kiểm duyệt &amp; Xem trước</strong> để đối
-          chiếu bản chi tiết, bản rút gọn, bảng so sánh ý và từng ý đúng/ý nhiễu, chỉnh sửa nếu cần
-          rồi nhấn <strong>Xuất bản</strong>.
+          Quản trị viên nhấn <strong>Kiểm duyệt &amp; Xem trước</strong> cho Câu 2, Câu 3 và Câu 4
+          để đối chiếu bản chi tiết, bản rút gọn, bảng tiêu chí so sánh từng ý và từng ý đúng/ý
+          nhiễu, chỉnh sửa nếu cần rồi bật/tắt trạng thái <strong>Xuất bản</strong> cho học sinh.
         </p>
       </section>
 
@@ -380,7 +379,7 @@ export function AdminHistoryRecallSection({
         </section>
       ) : essays.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-          Chưa có dữ liệu Tự luận Lịch sử 12 (Câu 3 và Câu 4).
+          Chưa có dữ liệu Tự luận Lịch sử 12 (Câu 2, Câu 3 và Câu 4).
         </div>
       ) : (
         <div className="space-y-4">

@@ -3,6 +3,7 @@ import type {
   AdminHistoryEssay,
   ClientHistoryRecallGroup,
   HistoryOptionMistakeRecord,
+  HistoryQuestionNumber,
   HistoryRecallGroup,
   HistoryRecallGroupGradeResult,
   HistoryRecallMistakeSummary,
@@ -285,16 +286,19 @@ export function buildMistakeSummary(
 
 /**
  * Builds shuffled client-safe recall groups (ZERO answer leakage!) for each of the 3 modes:
- * - single_question: all groups of Câu 3 or Câu 4, with option order shuffled fresh every request
- * - mixed_exam: all groups from Câu 3 + Câu 4 shuffled together + option order shuffled
+ * - single_question: all groups of Câu 2, Câu 3, or Câu 4, with option order shuffled fresh every request
+ * - mixed_exam: all groups from Câu 2 + Câu 3 + Câu 4 shuffled together + option order shuffled
  * - mistake_review: groups containing active weak/missed options rendered with REPHRASED wording
  *   (prompt + options rephrased, shuffled fresh, never repeating verbatim)
+ * Optional `useRephrasedOverride` lets students also practice Mode 1 & Mode 2 with semantically
+ * equivalent rephrased wording instead of verbatim text.
  */
 export function buildClientRecallGroups(
   essays: AdminHistoryEssay[],
   progressMap: Map<string, StoredHistoryRecallProgress>,
   mode: HistoryRecallMode,
-  questionNumberFilter?: 3 | 4,
+  questionNumberFilter?: HistoryQuestionNumber,
+  useRephrasedOverride = false,
 ): ClientHistoryRecallGroup[] {
   const activeEssays = essays.filter((e) => e.status === 'published' && e.recallEnabled);
 
@@ -312,9 +316,12 @@ export function buildClientRecallGroups(
           groupId: group.id,
           title: group.title,
           sectionLabel: group.sectionLabel,
-          prompt: group.prompt,
-          isRephrased: false,
-          options: shuffleCrypto(group.options).map((o) => ({ id: o.id, text: o.text })),
+          prompt: useRephrasedOverride ? group.rephrasedPrompt : group.prompt,
+          isRephrased: useRephrasedOverride,
+          options: shuffleCrypto(group.options).map((o) => ({
+            id: o.id,
+            text: useRephrasedOverride ? o.rephrasedText : o.text,
+          })),
         });
       }
     }
@@ -332,9 +339,12 @@ export function buildClientRecallGroups(
           groupId: group.id,
           title: group.title,
           sectionLabel: group.sectionLabel,
-          prompt: group.prompt,
-          isRephrased: false,
-          options: shuffleCrypto(group.options).map((o) => ({ id: o.id, text: o.text })),
+          prompt: useRephrasedOverride ? group.rephrasedPrompt : group.prompt,
+          isRephrased: useRephrasedOverride,
+          options: shuffleCrypto(group.options).map((o) => ({
+            id: o.id,
+            text: useRephrasedOverride ? o.rephrasedText : o.text,
+          })),
         });
       }
     }

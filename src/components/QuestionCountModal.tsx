@@ -275,7 +275,7 @@ export function QuestionCountModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-emerald-950 sm:text-sm">
                 <p className="font-bold">
-                  Tự luận Lịch sử 12 – Câu 3 &amp; Câu 4 ({essayCount} câu)
+                  Tự luận Lịch sử 12 – Nội dung cô soạn ({essayCount} câu)
                 </p>
                 <p className="mt-0.5 text-xs text-emerald-800">
                   Bản chi tiết, bản rút gọn có bảng đối chiếu và chế độ Luyện nhớ tự luận chọn ý.

@@ -8,12 +8,17 @@ import { historyRecallGradeBodySchema } from '../server/validation.js';
 function main() {
   const seedPath = path.resolve(process.cwd(), 'data', 'seed-history-recall.json');
   const essays = JSON.parse(fs.readFileSync(seedPath, 'utf8')) as AdminHistoryEssay[];
-  assert.equal(essays.length, 2, 'Expected exactly Câu 3 and Câu 4 in seed');
+  assert.equal(essays.length, 3, 'Expected Câu 2, Câu 3, and Câu 4 in seed');
+  assert.deepEqual(
+    essays.map((e) => e.questionNumber),
+    [2, 3, 4],
+    'Expected essays ordered [2, 3, 4]',
+  );
 
   const allGroups = essays.flatMap((essay) =>
     essay.recallGroups.map((group) => ({ essay, group })),
   );
-  assert.equal(allGroups.length, 5, 'Expected 5 recall groups across Câu 3 & Câu 4');
+  assert.equal(allGroups.length, 8, 'Expected 8 recall groups across Câu 2, Câu 3 & Câu 4');
 
   const summaryRows: Array<{
     groupId: string;
@@ -232,8 +237,20 @@ function main() {
     'Blank option ID must be rejected',
   );
 
+  assert.equal(
+    historyRecallGradeBodySchema.safeParse({
+      mode: 'single_question',
+      useRephrased: true,
+      submissions: [{ essayId: 'LS12-TL-C2', groupId: 'C2-G1', selectedIds: ['C2-G1-O1'] }],
+    }).success,
+    true,
+    'Valid Câu 2 submission with useRephrased=true must be accepted',
+  );
+
   console.log('HISTORY RECALL SCORING UNIT TESTS PASSED!');
-  console.log(`Exhaustive subset proof verified: ${totalSubsetsChecked}/${totalSubsetsChecked} combinations across 5 groups`);
+  console.log(
+    `Exhaustive subset proof verified: ${totalSubsetsChecked}/${totalSubsetsChecked} combinations across ${allGroups.length} groups`,
+  );
   console.table(summaryRows);
 }
 
